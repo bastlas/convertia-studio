@@ -41,6 +41,9 @@ PREVIEW_MAX_SIDE = 1600
 MAX_OUTPUT_PIXELS = 120_000_000
 #: Limite de sécurité pour le décodage d'une source (environ 600 Mio en RVB).
 MAX_SOURCE_PIXELS = 200_000_000
+# Aligne la protection Pillow sur notre garde-fou (avertissement dès 200 Mpx,
+# erreur seulement au-delà du double).
+Image.MAX_IMAGE_PIXELS = MAX_SOURCE_PIXELS
 
 
 class ImageError(Exception):
@@ -191,6 +194,9 @@ def describe(path):
                              "pillow-heif est absente.") from error
         raise ImageError("format d'image non reconnu : %s"
                          % os.path.basename(path)) from error
+    except Image.DecompressionBombError as error:
+        raise ImageError("image trop grande : elle dépasse la limite de "
+                         "sécurité de décodage.") from error
     except OSError as error:
         raise ImageError("impossible de lire l'image : %s" % error) from error
 
@@ -300,6 +306,9 @@ def load(path):
                              "pillow-heif est absente.") from error
         raise ImageError("format d'image non reconnu : %s"
                          % os.path.basename(path)) from error
+    except Image.DecompressionBombError as error:
+        raise ImageError("image trop grande : elle dépasse la limite de "
+                         "sécurité de décodage.") from error
     except OSError as error:
         raise ImageError("impossible d'ouvrir l'image : %s" % error) from error
 
