@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from PIL import Image
 
@@ -52,6 +53,13 @@ class TestBatchScan(unittest.TestCase):
         self.assertEqual(result.count("audio"), 1)
         self.assertEqual(result.ignored, 1)
         self.assertGreater(result.size, 0)
+
+    def test_exclure_la_racine_ne_vide_pas_l_analyse(self):
+        result = batch.scan(self.root, recursive=True, exclude=[self.root])
+        # La racine n'est pas exclue ; converti/ancien.jpg est donc compté.
+        self.assertEqual(result.count("image"), 4)
+        self.assertEqual(result.count("video"), 1)
+        self.assertEqual(result.count("audio"), 1)
 
     def test_scan_recursif_et_exclusion(self):
         output = os.path.join(self.root, "converti")
@@ -118,6 +126,20 @@ class TestBatchPlan(unittest.TestCase):
         self.assertTrue(os.path.isfile(entry.destination))
         self.assertEqual(result["size"], os.path.getsize(entry.destination))
         self.assertTrue(entry.destination.endswith(".jpg"))
+
+    def test_collisions_insensibles_a_la_casse(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_image(os.path.join(root, "Photo.jpg"))
+            write_image(os.path.join(root, "photo.png"))
+            scan = batch.scan(root, recursive=False)
+            with mock.patch("convertia_studio.batch.normalize_path",
+                            side_effect=lambda path: os.path.abspath(path).lower()):
+                entries = batch.build_entries(
+                    scan, ["image"], {"image": "webp"}, root,
+                    os.path.join(root, "sortie"), recursive=False)
+            names = sorted(os.path.basename(entry.destination).lower()
+                           for entry in entries)
+            self.assertEqual(names, ["photo-2.webp", "photo.webp"])
 
     def test_format_extension(self):
         self.assertEqual(batch.format_extension("image", "webp"), ".webp")

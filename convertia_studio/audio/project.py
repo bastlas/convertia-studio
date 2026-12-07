@@ -68,6 +68,8 @@ from urllib.parse import quote
 
 import numpy as np
 
+from .. import ffmpeg_tools
+
 # --------------------------------------------------------------------------
 # Constantes du format
 # --------------------------------------------------------------------------
@@ -873,7 +875,7 @@ def _transform_audio(samples, rate_in, rate_out, stretch):
     Retourne ``None`` si ffmpeg est absent ou refuse les filtres, pour laisser
     l'appelant se rabattre sur une interpolation lineaire.
     """
-    binary = shutil.which("ffmpeg")
+    binary = ffmpeg_tools.ffmpeg()
     if binary is None:
         return None
 
@@ -943,7 +945,8 @@ def _run_ffmpeg_filters(binary, samples, rate_in, filters):
     try:
         completed = subprocess.run(
             command, input=np.ascontiguousarray(samples, dtype="<f4").tobytes(),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            **ffmpeg_tools.hidden_window_kwargs())
     except OSError:
         return None
     if completed.returncode != 0 or not completed.stdout:

@@ -5,19 +5,21 @@ from __future__ import annotations
 import os
 
 from PIL import __version__ as pillow_version
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog,
                                QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QSizePolicy, QSlider, QSpinBox,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ... import batch
+from ...paths import same_path
 from ...image import engine, formats
 from .. import theme, widgets
-from ..crop_dialog import CropDialog, load_preview_pixmap
+from ..crop_dialog import CropDialog
 from ..worker import (ImageConvertWorker, ImageDescribeWorker,
-                      ImageEstimateWorker, ImagePreviewWorker)
+                      ImageEstimateWorker, ImagePreviewWorker,
+                      ImageSourcePreviewWorker)
 
 FILE_FILTER = (
     "Images (*.png *.jpg *.jpeg *.jpe *.jfif *.webp *.heic *.heif *.avif "
@@ -126,6 +128,9 @@ class ImagePage(QWidget):
         self._estimate = None
         self._last_auto_output = ""
         self._describe_worker = None
+        self._source_preview_worker = None
+        self._source_preview_token = 0
+        self._shutting_down = False
         self._preview_worker = None
         self._preview_pending = False
         self._preview_token = 0
@@ -567,7 +572,8 @@ class ImagePage(QWidget):
         self.quality_value.setText(
             str(self.quality_slider.value()) if image_format.supports_quality
             else "sans perte")
-        self.crop_button.setEnabled(has_source and not busy)
+        self.crop_button.setEnabled(has_source and not busy
+                                    and self._before_pixmap is not None)
         self.crop_clear.setEnabled(has_source and not busy and self._crop is not None)
         custom = has_source and not busy and self._size_mode() == "custom"
         for spin in (self.width_spin, self.height_spin):
@@ -643,6 +649,8 @@ class ImagePage(QWidget):
         self._crop = None
         self._estimate = None
         self._show_before = False
+        self._before_pixmap = None
+        self._after_pixmap = None
         self.source_card.set_source(info)
         self.source_stack.setCurrentWidget(self.source_card)
 
@@ -664,13 +672,11 @@ class ImagePage(QWidget):
         self._format_key = ""
         self.set_format(guessed or "jpeg")
 
-        self._before_pixmap = load_preview_pixmap(
-            info.path, info.width, info.height, max_side=1600)
-        self._after_pixmap = None
-        self.preview.set_pixmap(self._before_pixmap, "ORIGINAL")
+        self.preview.set_empty("Préparation de l'aperçu…")
         self.preview_dims.setText(info.dimensions)
         self.compare_toggle.setEnabled(False)
         self.compare_toggle.setText("Voir l'original")
+        self._start_source_preview()
 
         self._last_auto_output = ""
         self._sync_auto_output()
@@ -697,6 +703,8 @@ class ImagePage(QWidget):
 
     def _source_failed(self, message):
         self.progress.set_indeterminate(False)
+        self._source_preview_token += 1
+        self._before_pixmap = None
         self._info = None
         self.source_stack.setCurrentWidget(self.drop_zone)
         self.status.setText("Impossible de lire cette image")
@@ -724,12 +732,50 @@ class ImagePage(QWidget):
             self.output_edit.setText(path)
             self._last_auto_output = path
 
+    # -- aperçu de la source ---------------------------------------------
+    def _start_source_preview(self):
+        if not self._info or self._shutting_down:
+            return
+        self._source_preview_token += 1
+        token = self._source_preview_token
+        worker = ImageSourcePreviewWorker(self._info.path, token, parent=self)
+        worker.done.connect(self._source_preview_ready)
+        worker.failed.connect(self._source_preview_failed)
+        self._source_preview_worker = worker
+        worker.start()
+
+    def _source_preview_ready(self, token, data, width, height):
+        if token != self._source_preview_token or not self._info:
+            return
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(data):
+            return
+        self._before_pixmap = pixmap
+        if self._after_pixmap is None:
+            self.preview.set_pixmap(pixmap, "ORIGINAL")
+            self.preview_dims.setText(self._info.dimensions)
+        self.compare_toggle.setEnabled(self._after_pixmap is not None)
+        self._refresh_controls()
+
+    def _source_preview_failed(self, token, message):
+        if token != self._source_preview_token:
+            return
+        self.preview.set_empty("Aperçu indisponible")
+        self._set_note("Aperçu impossible : %s" % message,
+                       theme.COLORS["amber"])
+        self._refresh_controls()
+
     # -- recadrage -------------------------------------------------------
     def _open_crop(self):
         if not self._info or self._busy:
             return
+        if self._before_pixmap is None:
+            self._set_note("L'aperçu est encore en préparation…",
+                           theme.COLORS["amber"])
+            return
         dialog = CropDialog(self._info.path, self._info.width,
-                           self._info.height, self._crop, self)
+                           self._info.height, self._crop, self,
+                           preview=self._before_pixmap)
         if dialog.exec():
             self._crop = dialog.result_crop
             self._update_crop_label()
@@ -763,7 +809,7 @@ class ImagePage(QWidget):
 
     # -- aperçu et estimation --------------------------------------------
     def _start_preview(self):
-        if not self._info or self._busy:
+        if not self._info or self._busy or self._shutting_down:
             return
         if self._preview_worker is not None and self._preview_worker.isRunning():
             self._preview_pending = True
@@ -793,7 +839,7 @@ class ImagePage(QWidget):
                                       % (width, height, image_format.label,
                                          quality))
             self._update_preview_view()
-            self.compare_toggle.setEnabled(True)
+            self.compare_toggle.setEnabled(self._before_pixmap is not None)
 
     def _preview_finished(self, worker):
         if worker is not self._preview_worker:
@@ -825,7 +871,7 @@ class ImagePage(QWidget):
         self._update_preview_view()
 
     def _start_estimate(self):
-        if not self._info or self._busy:
+        if not self._info or self._busy or self._shutting_down:
             return
         if (self._estimate_worker is not None
                 and self._estimate_worker.isRunning()):
@@ -887,7 +933,7 @@ class ImagePage(QWidget):
             self._set_note("Choisissez d'abord un fichier de sortie.",
                            theme.COLORS["amber"])
             return
-        if os.path.abspath(destination) == os.path.abspath(self._info.path):
+        if same_path(destination, self._info.path):
             self._set_note("Le fichier de sortie ne peut pas être la source.",
                            theme.COLORS["red"])
             return
@@ -951,6 +997,18 @@ class ImagePage(QWidget):
         self._set_note(message, theme.COLORS["red"])
         self.statusMessage.emit("Échec de la conversion")
         self._refresh_controls()
+
+    # -- fermeture ------------------------------------------------------
+    def shutdown(self):
+        """Arrête les timers et attend les workers (évite un crash Qt)."""
+        self._shutting_down = True
+        self._preview_timer.stop()
+        self._estimate_timer.stop()
+        for worker in (self._describe_worker, self._source_preview_worker,
+                       self._preview_worker, self._estimate_worker,
+                       self._convert_worker):
+            if worker is not None and worker.isRunning():
+                worker.wait()
 
     # -- glisser-déposer --------------------------------------------------
     def dragEnterEvent(self, event):

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import subprocess
 import tempfile
 import unittest
 
-from convertia_studio import ffmpeg_tools
+from convertia_studio import cli, ffmpeg_tools
 from convertia_studio.video import engine, formats
 
 
@@ -70,6 +72,20 @@ class VideoTestCase(unittest.TestCase):
             handle.write(b"pas une video")
         self.assertFalse(engine.is_video(fake))
 
+    def test_cli_refuse_vitesse_invalide(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as context:
+                cli.main(["--video", self.sample, "--speed", "0",
+                          "-o", self.path("x.mp4")])
+        self.assertEqual(context.exception.code, 2)
+
+    def test_cli_refuse_cadence_invalide(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as context:
+                cli.main(["--video", self.sample, "--fps", "0",
+                          "-o", self.path("x.mp4")])
+        self.assertEqual(context.exception.code, 2)
+
     def test_timecode(self):
         self.assertEqual(engine.timecode(0), "00:00")
         self.assertEqual(engine.timecode(83), "01:23")
@@ -127,7 +143,7 @@ class VideoTestCase(unittest.TestCase):
         destination = self.path("sortie.mov")
         settings = engine.VideoSettings(crf=28, speed="fast", width=160,
                                         height=120, start=0.5, end=1.5)
-        result = engine.convert(self.sample, destination, "mov", settings)
+        engine.convert(self.sample, destination, "mov", settings)
         self.assertTrue(os.path.isfile(destination))
         output = engine.describe(destination)
         self.assertEqual((output.width, output.height), (160, 120))

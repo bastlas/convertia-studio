@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
         self.image_page.statusMessage.connect(self.footer_status.setText)
         self.video_page.statusMessage.connect(self.footer_status.setText)
 
+        self._shutting_down = False
         self.setAcceptDrops(True)
         QShortcut(QKeySequence.StandardKey.Open, self, activated=self.open_file)
         QShortcut(QKeySequence("Ctrl+Return"), self,
@@ -200,6 +201,18 @@ class MainWindow(QMainWindow):
 
         if initial_path and os.path.isfile(initial_path):
             self._route_file(initial_path)
+
+    def shutdown(self):
+        """Attend les workers des pages avant la destruction de Qt."""
+        if self._shutting_down:
+            return
+        self._shutting_down = True
+        for page in (self.audio_page, self.image_page, self.video_page):
+            page.shutdown()
+
+    def closeEvent(self, event):
+        self.shutdown()
+        super().closeEvent(event)
 
     def _build_footer(self):
         footer = QFrame()

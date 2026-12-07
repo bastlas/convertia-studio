@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from ..paths import same_path
 from . import formats
 
 try:  # HEIC / HEIF (photos Apple)
@@ -481,6 +482,64 @@ def preview(path, settings, max_side=PREVIEW_MAX_SIDE, format_key=None):
     return buffer.getvalue(), output_width, output_height, loaded.warnings
 
 
+def _png_bytes(image, max_side):
+    output_width, output_height = image.size
+    if max(image.size) > max_side:
+        image = image.copy()
+        image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue(), output_width, output_height
+
+
+def _raw_embedded_thumbnail(path):
+    """Vignette JPEG/bitmap déjà présente dans un RAW (rapide)."""
+    if rawpy is None:
+        return None
+    try:
+        with rawpy.imread(path) as raw:
+            thumb = raw.extract_thumb()
+    except Exception:  # noqa: BLE001 - certains RAW n'ont pas de vignette
+        return None
+    try:
+        if thumb.format == rawpy.ThumbFormat.JPEG:
+            with Image.open(io.BytesIO(thumb.data)) as opened:
+                opened.load()
+                image = opened.copy()
+            image = ImageOps.exif_transpose(image)
+        elif thumb.format == rawpy.ThumbFormat.BITMAP:
+            image = Image.fromarray(thumb.data)
+        else:
+            return None
+    except Exception:  # noqa: BLE001 - vignette illisible : repli plein format
+        return None
+    if image.mode in ("P", "PA"):
+        image = image.convert("RGBA" if _has_alpha(image) else "RGB")
+    elif image.mode not in ("RGB", "RGBA", "L"):
+        image = image.convert("RGB")
+    return image
+
+
+def source_preview(path, max_side=PREVIEW_MAX_SIDE):
+    """Aperçu de l'image d'origine, sans transformation ni compression.
+
+    Pour un RAW, la vignette embarquée est utilisée quand elle existe : c'est
+    beaucoup plus rapide qu'un décodage complet.  Retourne ``(octets PNG,
+    largeur, hauteur, avertissements)``.
+    """
+    if is_raw(path):
+        image = _raw_embedded_thumbnail(path)
+        # Une vignette minuscule (vieil appareil) donnerait un aperçu inutile
+        # pour le recadrage : dans ce cas seulement, décoder le RAW en entier.
+        minimum = min(800, max_side)
+        if image is not None and max(image.size) >= minimum:
+            data, width, height = _png_bytes(image, max_side)
+            return data, width, height, []
+    loaded = load(path)
+    data, width, height = _png_bytes(loaded.image, max_side)
+    return data, width, height, loaded.warnings
+
+
 def estimate(path, settings, format_key):
     """Poids estimé du fichier final, sans écrire sur le disque."""
     data, width, height, _warnings = render(path, settings, format_key)
@@ -493,7 +552,7 @@ def convert(source, dest, format_key, settings, progress=None):
     dest = os.fspath(dest)
     if not os.path.isfile(source):
         raise ImageError("fichier introuvable : %s" % source)
-    if os.path.abspath(source) == os.path.abspath(dest):
+    if same_path(source, dest):
         raise ImageError("le fichier de sortie ne peut pas être la source")
     directory = os.path.dirname(os.path.abspath(dest))
     if directory and not os.path.isdir(directory):
@@ -566,7 +625,7 @@ def default_output_path(source, format_key, directory=None):
     base, extension = os.path.splitext(os.path.basename(source))
     directory = directory or os.path.dirname(os.path.abspath(source))
     candidate = os.path.join(directory, base + image_format.extension)
-    if os.path.abspath(candidate) == os.path.abspath(source):
+    if same_path(candidate, source):
         candidate = os.path.join(directory, base + "-converti"
                                  + image_format.extension)
     return candidate

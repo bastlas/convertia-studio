@@ -67,6 +67,29 @@ class ImageDescribeWorker(QThread):
             self.failed.emit(str(error))
 
 
+class ImageSourcePreviewWorker(QThread):
+    """Prépare l'aperçu de l'image d'origine (RAW/HEIC compris)."""
+
+    done = Signal(int, bytes, int, int)
+    failed = Signal(int, str)
+
+    def __init__(self, path, token, max_side=1600, parent=None):
+        super().__init__(parent)
+        self._path = path
+        self._token = token
+        self._max_side = max_side
+
+    def run(self):
+        try:
+            from ..image import engine
+
+            data, width, height, _warnings = engine.source_preview(
+                self._path, max_side=self._max_side)
+            self.done.emit(self._token, data, width, height)
+        except Exception as error:  # noqa: BLE001 - message destiné à l'utilisateur
+            self.failed.emit(self._token, str(error))
+
+
 class ImagePreviewWorker(QThread):
     """Prépare l'aperçu graphique d'une transformation."""
 

@@ -1,5 +1,25 @@
 # Journal des versions
 
+## 2.3.1 — 7 décembre 2026
+
+Correctifs de robustesse (lot 0) :
+
+- un fichier audio converti vers sa propre extension (WAV→WAV, FLAC→FLAC,
+  MP3→MP3) propose désormais un nom en `-converti` au lieu de la source ;
+- dans le traitement d'un dossier, choisir le dossier source comme dossier de
+  sortie ne vide plus l'analyse ; les collisions de noms ne tiennent plus
+  compte de la casse sous Windows ;
+- `--speed` et `--fps` sont validés (0, valeurs négatives ou aberrantes) ;
+- l'étirement et le rééchantillonnage des clips Audacity utilisent le ffmpeg
+  embarqué, plus seulement celui du PATH ;
+- l'aperçu d'une image RAW/HEIC est préparé hors du fil graphique (vignette
+  embarquée du RAW quand elle est assez grande), ce qui supprime les gels à
+  l'ouverture et au recadrage ;
+- plus de fenêtres console fugitives sous Windows lors des appels à
+  ffmpeg/ffprobe ;
+- bouton « Choisir… » du dossier de sortie désactivé pendant une conversion,
+  et formats d'image indisponibles retirés de la liste du lot.
+
 ## 2.3.0 — 27 novembre 2026
 
 - **Vidéo** : nouveau format de sortie **MOV** (QuickTime, H.264 + AAC),

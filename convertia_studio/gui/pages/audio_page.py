@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ... import batch, jobs
+from ...paths import same_path
 from ...audio import formats
 from .. import theme, widgets
 from ..worker import ConvertWorker, DescribeWorker
@@ -115,6 +116,7 @@ class AudioPage(QWidget):
         self._convert_worker = None
         self._busy = False
         self._last_auto_output = ""
+        self._shutting_down = False
 
         self.setAcceptDrops(True)
         self._build()
@@ -421,7 +423,7 @@ class AudioPage(QWidget):
         if not destination:
             self.console.error("Choisissez d'abord un fichier de sortie.")
             return
-        if os.path.abspath(destination) == os.path.abspath(self._source.path):
+        if same_path(destination, self._source.path):
             self.console.error("Le fichier de sortie ne peut pas être la source.")
             return
         if os.path.exists(destination):
@@ -473,6 +475,14 @@ class AudioPage(QWidget):
         self.console.error(message)
         self.statusMessage.emit("Échec de la conversion")
         self._refresh_controls()
+
+    # -- fermeture ------------------------------------------------------
+    def shutdown(self):
+        """Attend les workers avant la destruction de la fenêtre."""
+        self._shutting_down = True
+        for worker in (self._describe_worker, self._convert_worker):
+            if worker is not None and worker.isRunning():
+                worker.wait()
 
     # -- glisser-déposer sur toute la page -----------------------------
     def dragEnterEvent(self, event):

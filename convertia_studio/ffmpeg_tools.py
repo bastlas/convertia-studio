@@ -21,6 +21,19 @@ class FFmpegMissingError(Exception):
     """ffmpeg est introuvable."""
 
 
+def hidden_window_kwargs():
+    """Options subprocess pour ne pas ouvrir de console sous Windows.
+
+    Une application compilée sans console qui lance ffmpeg.exe ferait sinon
+    apparaître une fenêtre noire à chaque probe, vignette ou conversion.
+    """
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if flags:
+            return {"creationflags": flags}
+    return {}
+
+
 def _candidate_dirs():
     here = os.path.dirname(os.path.abspath(__file__))
     exe_dir = os.path.dirname(os.path.abspath(sys.executable))
@@ -45,7 +58,8 @@ def _works(binary):
     try:
         completed = subprocess.run(
             [binary, "-version"], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=8)
+            stderr=subprocess.DEVNULL, timeout=8,
+            **hidden_window_kwargs())
         result = completed.returncode == 0
     except (OSError, subprocess.SubprocessError):
         result = False
@@ -105,7 +119,7 @@ def version(binary=None):
     try:
         out = subprocess.run(
             [binary, "-hide_banner", "-version"], capture_output=True,
-            text=True, timeout=20).stdout
+            text=True, timeout=20, **hidden_window_kwargs()).stdout
         first = out.splitlines()[0] if out else ""
         pretty = first.replace("ffmpeg version", "").strip().split(" ")[0]
         _version_cache[binary] = pretty or None
@@ -121,7 +135,8 @@ def filters_available(binary=None):
         return set()
     try:
         out = subprocess.run([binary, "-hide_banner", "-filters"],
-                             capture_output=True, text=True, timeout=20).stdout
+                             capture_output=True, text=True, timeout=20,
+                             **hidden_window_kwargs()).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
     names = set()
@@ -149,7 +164,8 @@ def _probe_with_ffmpeg(path, info):
         return info
     try:
         completed = subprocess.run([binary, "-hide_banner", "-i", path],
-                                   capture_output=True, text=True, timeout=60)
+                                   capture_output=True, text=True, timeout=60,
+                                   **hidden_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return info
     text = completed.stderr or ""
@@ -187,7 +203,7 @@ def probe(path):
                "-show_format", "-show_streams", path]
     try:
         completed = subprocess.run(command, capture_output=True, text=True,
-                                   timeout=60)
+                                   timeout=60, **hidden_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return info
     if completed.returncode != 0 or not completed.stdout:

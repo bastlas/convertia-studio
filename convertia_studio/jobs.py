@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from . import SUPPORTED_PROJECT_SUFFIXES, ffmpeg_tools
 from .audio import formats
 from .audio.project import Aup4Error, Project, format_duration
+from .paths import same_path
 
 #: Extensions de fichiers audio « classiques » acceptées en entrée
 AUDIO_SUFFIXES = (
@@ -137,11 +138,14 @@ def _describe_audio(path):
 
 
 def default_output_path(source, format_key, directory=None):
-    """Nom de sortie proposé : ``<source>.<extension>``."""
+    """Nom de sortie proposé, sans jamais proposer la source elle-même."""
     fmt = formats.get_format(format_key)
     base, _ = os.path.splitext(os.path.basename(source))
     directory = directory or os.path.dirname(os.path.abspath(source))
-    return os.path.join(directory, base + fmt.extension)
+    candidate = os.path.join(directory, base + fmt.extension)
+    if same_path(candidate, source):
+        candidate = os.path.join(directory, base + "-converti" + fmt.extension)
+    return candidate
 
 
 def convert(source, dest, format_key, options=None, progress=None):
@@ -153,7 +157,7 @@ def convert(source, dest, format_key, options=None, progress=None):
     options = dict(options or {})
     fmt = formats.get_format(format_key)
     started = time.time()
-    if os.path.abspath(source) == os.path.abspath(dest):
+    if same_path(source, dest):
         raise ConvertError("le fichier de sortie ne peut pas être la source")
 
     directory = os.path.dirname(os.path.abspath(dest))

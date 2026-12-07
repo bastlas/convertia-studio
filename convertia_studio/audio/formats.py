@@ -297,7 +297,9 @@ def write_aiff(dest, samples, rate, depth="24"):
 
 def _pipe(command, samples, total, on_progress, fmt):
     process = subprocess.Popen(command, stdin=subprocess.PIPE,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE,
+                               **ffmpeg_tools.hidden_window_kwargs())
     chunk = 1 << 18
     try:
         for start in range(0, total, chunk):
@@ -319,7 +321,8 @@ def _pipe(command, samples, total, on_progress, fmt):
 def _run(command, on_progress, fmt, duration=None):
     """Lance ffmpeg et suit son avancement (option ``-progress pipe:1``)."""
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               **ffmpeg_tools.hidden_window_kwargs())
     total_us = (duration or 0) * 1_000_000
     for raw in process.stdout:
         if not on_progress or not total_us:

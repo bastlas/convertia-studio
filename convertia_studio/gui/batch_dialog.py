@@ -7,12 +7,13 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QVBoxLayout,
-                               QWidget)
+                               QHBoxLayout, QLabel, QLineEdit, QVBoxLayout)
 
 from .. import batch
 from ..audio import formats as audio_formats
+from ..image import engine as image_engine
 from ..image import formats as image_formats
+from ..paths import normalize_path
 from ..video import engine as video_engine
 from ..video import formats as video_formats
 from . import theme, widgets
@@ -35,7 +36,8 @@ KIND_NAMES = {
 def format_choices(kind):
     if kind == "image":
         return [(fmt.key, "%s (%s)" % (fmt.label, fmt.extension))
-                for fmt in image_formats.FORMATS]
+                for fmt in image_formats.FORMATS
+                if image_engine.output_supported(fmt.key)]
     if kind == "video":
         return [(fmt.key, fmt.label) for fmt in video_formats.FORMATS
                 if video_engine.format_supported(fmt.key)]
@@ -104,9 +106,9 @@ class BatchDialog(QDialog):
         self._output_edit.setPlaceholderText("dossier où écrire les fichiers")
         self._output_edit.editingFinished.connect(self._rescan)
         output_row.addWidget(self._output_edit, 1)
-        choose = widgets.small_ghost("Choisir…", "folder")
-        choose.clicked.connect(self._choose_output)
-        output_row.addWidget(choose)
+        self._choose_output = widgets.small_ghost("Choisir…", "folder")
+        self._choose_output.clicked.connect(self._choose_output_folder)
+        output_row.addWidget(self._choose_output)
         options.add_layout(output_row)
         root.addWidget(options)
 
@@ -212,7 +214,13 @@ class BatchDialog(QDialog):
         if self._busy:
             return
         output = self._output_edit.text().strip()
-        excluded = [output] if output else []
+        root = normalize_path(self._folder)
+        absolute_output = normalize_path(output) if output else ""
+        # On exclut le dossier de sortie seulement s'il est un sous-dossier du
+        # dossier analysé ; l'exclure quand il EST la racine supprimerait tout.
+        excluded = ([output] if absolute_output
+                    and absolute_output != root
+                    and absolute_output.startswith(root + os.sep) else [])
         self._scan = batch.scan(self._folder, self._recursive.isChecked(),
                                 exclude=excluded)
         for kind in KIND_ORDER:
@@ -238,7 +246,7 @@ class BatchDialog(QDialog):
                 self._auto_checked.add(kind)
         self._update_action()
 
-    def _choose_output(self):
+    def _choose_output_folder(self):
         folder = QFileDialog.getExistingDirectory(
             self, "Dossier de sortie", self._output_edit.text().strip()
             or self._folder)
@@ -378,7 +386,8 @@ class BatchDialog(QDialog):
         self._convert.setEnabled(self._total_selected() > 0)
 
     def _set_controls(self, enabled):
-        for widget in (self._recursive, self._output_edit):
+        for widget in (self._recursive, self._output_edit,
+                       self._choose_output):
             widget.setEnabled(enabled)
         for kind, card in self._cards.items():
             available = (enabled and self._scan is not None

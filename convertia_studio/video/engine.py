@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from .. import ffmpeg_tools
 from ..image.engine import human_size
+from ..paths import same_path
 from . import formats
 
 SPEED_PRESETS = {
@@ -188,7 +189,7 @@ def describe(path):
                "-show_format", "-show_streams", path]
     try:
         completed = subprocess.run(command, capture_output=True, text=True,
-                                   timeout=120)
+                                   timeout=120, **ffmpeg_tools.hidden_window_kwargs())
     except (OSError, subprocess.SubprocessError) as error:
         raise VideoError("impossible d'analyser la vidéo : %s" % error) from error
     if completed.returncode != 0 or not completed.stdout:
@@ -308,7 +309,8 @@ def is_video(path):
         completed = subprocess.run(
             [binary, "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=codec_name", "-of", "csv=p=0", path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30,
+            **ffmpeg_tools.hidden_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return True
     return bool((completed.stdout or "").strip())
@@ -328,7 +330,8 @@ def known_encoders():
         return _encoder_cache
     try:
         completed = subprocess.run([binary, "-hide_banner", "-encoders"],
-                                   capture_output=True, text=True, timeout=30)
+                                   capture_output=True, text=True, timeout=30,
+                                   **ffmpeg_tools.hidden_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         _encoder_cache = set()
         return _encoder_cache
@@ -493,7 +496,8 @@ def thumbnail(path, seconds=0.0, max_side=960):
                    "-vf", "scale='min(%d,iw)':-2" % int(max_side),
                    "-f", "image2pipe", "-vcodec", "png", "pipe:1"]
         try:
-            completed = subprocess.run(command, capture_output=True, timeout=90)
+            completed = subprocess.run(command, capture_output=True, timeout=90,
+                                       **ffmpeg_tools.hidden_window_kwargs())
         except (OSError, subprocess.SubprocessError):
             continue
         if completed.returncode == 0 and completed.stdout:
@@ -511,7 +515,7 @@ def grab_frame(path, seconds, dest):
                "-i", path, "-frames:v", "1", dest]
     try:
         completed = subprocess.run(command, capture_output=True, text=True,
-                                   timeout=120)
+                                   timeout=120, **ffmpeg_tools.hidden_window_kwargs())
     except (OSError, subprocess.SubprocessError) as error:
         raise VideoError("extraction impossible : %s" % error) from error
     if completed.returncode != 0 or not os.path.isfile(dest):
@@ -526,7 +530,7 @@ def convert(source, dest, format_key, settings, progress=None):
     dest = os.fspath(dest)
     if not os.path.isfile(source):
         raise VideoError("fichier introuvable : %s" % source)
-    if os.path.abspath(source) == os.path.abspath(dest):
+    if same_path(source, dest):
         raise VideoError("le fichier de sortie ne peut pas être la source")
     directory = os.path.dirname(os.path.abspath(dest))
     if directory and not os.path.isdir(directory):
@@ -542,7 +546,8 @@ def convert(source, dest, format_key, settings, progress=None):
     _report(progress, 0.05, "encodage %s…" % fmt.label)
 
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               **ffmpeg_tools.hidden_window_kwargs())
     total = max(0.1, produced)
     speed_label = ""
     for raw in process.stdout:
@@ -591,7 +596,7 @@ def default_output_path(source, format_key, directory=None):
     base, _extension = os.path.splitext(os.path.basename(source))
     directory = directory or os.path.dirname(os.path.abspath(source))
     candidate = os.path.join(directory, base + fmt.extension)
-    if os.path.abspath(candidate) == os.path.abspath(source):
+    if same_path(candidate, source):
         candidate = os.path.join(directory, base + "-converti" + fmt.extension)
     return candidate
 

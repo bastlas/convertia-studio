@@ -14,6 +14,7 @@ from . import SUPPORTED_PROJECT_SUFFIXES, jobs
 from .audio import formats as audio_formats
 from .image import engine as image_engine
 from .image import formats as image_formats
+from .paths import normalize_path, same_path
 from .video import engine as video_engine
 from .video import formats as video_formats
 
@@ -95,13 +96,17 @@ def format_extension(kind, format_key):
 def scan(folder, recursive=False, exclude=()):
     """Classe les fichiers du dossier (sans lire leur contenu)."""
     folder = os.path.abspath(folder)
-    excluded = [os.path.abspath(path) for path in exclude if path]
+    normalized_folder = normalize_path(folder)
+    # Ne jamais exclure la racine elle-même : sinon un dossier de sortie égal
+    # au dossier source ferait disparaître tous les fichiers de l'analyse.
+    excluded = [normalize_path(path) for path in exclude
+                if path and normalize_path(path) != normalized_folder]
     files = {kind: [] for kind in KINDS}
     ignored = [0]
     size = [0]
 
     def is_excluded(path):
-        absolute = os.path.abspath(path)
+        absolute = normalize_path(path)
         return any(absolute == root or absolute.startswith(root + os.sep)
                    for root in excluded)
 
@@ -161,21 +166,21 @@ def build_entries(scan_result, selected, formats_by_kind, source_root,
             stem = os.path.splitext(os.path.basename(relative))[0]
             destination = os.path.join(output_root, relative_dir,
                                        stem + extension)
-            if (os.path.abspath(destination) == os.path.abspath(source)
-                    or destination in planned or os.path.exists(destination)):
+            if (same_path(destination, source)
+                    or normalize_path(destination) in planned
+                    or os.path.exists(destination)):
                 counter = 2
                 while True:
                     candidate = os.path.join(
                         output_root, relative_dir,
                         "%s-%d%s" % (stem, counter, extension))
-                    if (candidate not in planned
-                            and os.path.abspath(candidate)
-                            != os.path.abspath(source)
+                    if (normalize_path(candidate) not in planned
+                            and not same_path(candidate, source)
                             and not os.path.exists(candidate)):
                         destination = candidate
                         break
                     counter += 1
-            planned.add(destination)
+            planned.add(normalize_path(destination))
             entries.append(BatchEntry(kind=kind, source=source,
                                       destination=destination,
                                       format_key=format_key))

@@ -240,14 +240,40 @@ class TestEncodage(unittest.TestCase):
         self.assertTrue(engine.default_output_path(source, "jpeg")
                         .endswith("photo.jpg"))
 
+    def test_apercu_de_la_source(self):
+        source = make_image(self.path("source.png"), size=(320, 200))
+        data, width, height, _warnings = engine.source_preview(
+            source, max_side=80)
+        self.assertTrue(data.startswith(b"\x89PNG"))
+        self.assertEqual((width, height), (320, 200))
+        from io import BytesIO
+
+        with Image.open(BytesIO(data)) as preview:
+            self.assertLessEqual(max(preview.size), 80)
+
+    def test_apercu_source_heic(self):
+        if not engine.output_supported("heic"):
+            self.skipTest("pillow-heif absent")
+        source = make_image(self.path("source.png"), size=(320, 200))
+        heic = self.path("source.heic")
+        engine.convert(source, heic, "heic", engine.ImageSettings(quality=80))
+        data, width, height, _warnings = engine.source_preview(heic,
+                                                               max_side=160)
+        self.assertTrue(data.startswith(b"\x89PNG"))
+        self.assertEqual((width, height), (320, 200))
+        from io import BytesIO
+
+        with Image.open(BytesIO(data)) as preview:
+            self.assertLessEqual(max(preview.size), 160)
+
     def test_heic_entree_sortie(self):
         if not engine.output_supported("heic"):
             self.skipTest("pillow-heif absent")
         source = make_image(self.path("source.png"), size=(320, 200))
         destination = self.path("sortie.heic")
-        result = engine.convert(source, destination, "heic",
-                                engine.ImageSettings(width=160, height=100,
-                                                     quality=80))
+        engine.convert(source, destination, "heic",
+                       engine.ImageSettings(width=160, height=100,
+                                            quality=80))
         self.assertTrue(os.path.isfile(destination))
         info = engine.describe(destination)
         self.assertEqual(info.format_name, "HEIC")

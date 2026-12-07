@@ -27,5 +27,6 @@ def run(argv=None):
         initial = candidates[0]
 
     window = MainWindow(initial_path=initial)
+    app.aboutToQuit.connect(window.shutdown)
     window.show()
     return app.exec()

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBo
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ... import batch
+from ...paths import same_path
 from ...image import engine as image_engine
 from ...video import engine, formats
 from .. import theme, widgets
@@ -120,6 +121,7 @@ class VideoPage(QWidget):
         self._last_auto_output = ""
         self._loading = False
         self._last_target = (0, 0)
+        self._shutting_down = False
 
         self._describe_worker = None
         self._convert_worker = None
@@ -841,7 +843,7 @@ class VideoPage(QWidget):
             self._thumb_timer.start()
 
     def _start_thumbnail(self):
-        if not self._info or self._busy:
+        if not self._info or self._busy or self._shutting_down:
             return
         if self._thumb_worker is not None and self._thumb_worker.isRunning():
             self._thumb_pending = True
@@ -951,7 +953,7 @@ class VideoPage(QWidget):
             self._set_note("Choisissez d'abord un fichier de sortie.",
                            theme.COLORS["amber"])
             return
-        if os.path.abspath(destination) == os.path.abspath(self._info.path):
+        if same_path(destination, self._info.path):
             self._set_note("Le fichier de sortie ne peut pas être la source.",
                            theme.COLORS["red"])
             return
@@ -1011,6 +1013,16 @@ class VideoPage(QWidget):
         self._set_note(message, theme.COLORS["red"])
         self.statusMessage.emit("Échec de la conversion")
         self._refresh_controls()
+
+    # -- fermeture ------------------------------------------------------
+    def shutdown(self):
+        """Arrête les timers et attend les workers (évite un crash Qt)."""
+        self._shutting_down = True
+        self._thumb_timer.stop()
+        for worker in (self._describe_worker, self._thumb_worker,
+                       self._convert_worker):
+            if worker is not None and worker.isRunning():
+                worker.wait()
 
     # -- glisser-déposer ---------------------------------------------------
     def dragEnterEvent(self, event):

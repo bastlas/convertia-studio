@@ -342,7 +342,8 @@ class CropDialog(QDialog):
         ("Portrait 9:16", 9 / 16),
     )
 
-    def __init__(self, path, image_width, image_height, crop=None, parent=None):
+    def __init__(self, path, image_width, image_height, crop=None, parent=None,
+                 preview=None):
         super().__init__(parent)
         self.setWindowTitle("Recadrer l'image")
         self.setModal(True)
@@ -374,7 +375,9 @@ class CropDialog(QDialog):
         body.setSpacing(16)
 
         self.canvas = CropCanvas()
-        pixmap = load_preview_pixmap(path, image_width, image_height)
+        pixmap = preview
+        if pixmap is None or pixmap.isNull():
+            pixmap = load_preview_pixmap(path, image_width, image_height)
         self.canvas.set_image(pixmap, image_width, image_height, crop)
         self.canvas.cropChanged.connect(self._on_crop_changed)
         body.addWidget(self.canvas, 1)

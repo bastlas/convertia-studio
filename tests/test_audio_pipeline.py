@@ -10,13 +10,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from convertia_studio import jobs  # noqa: E402
+from convertia_studio import ffmpeg_tools, jobs  # noqa: E402
 from convertia_studio.audio import formats  # noqa: E402
+from convertia_studio.audio import project as project_module  # noqa: E402
 from convertia_studio.audio.project import Project  # noqa: E402
 from tests.make_project import (FLOAT32, INT16, INT24,  # noqa: E402
                                 write_project)
@@ -196,6 +198,31 @@ class TestPcmWriters(unittest.TestCase):
                     formats.write_pcm_file(path, stereo, RATE, key, depth)
                     decoded = self._decode(path)
                     np.testing.assert_allclose(decoded, stereo, atol=tolerance)
+
+
+class TestOutputPaths(unittest.TestCase):
+    def test_sortie_ne_remplace_pas_la_source(self):
+        self.assertTrue(jobs.default_output_path("/tmp/voix.wav", "wav")
+                        .endswith("voix-converti.wav"))
+        self.assertTrue(jobs.default_output_path("/tmp/voix.flac", "flac")
+                        .endswith("voix-converti.flac"))
+        self.assertTrue(jobs.default_output_path("/tmp/voix.wav", "mp3")
+                        .endswith("voix.mp3"))
+
+
+class TestClipStretch(unittest.TestCase):
+    @unittest.skipUnless(ffmpeg_tools.ffmpeg(), "ffmpeg requis")
+    def test_etirement_utilise_le_ffmpeg_detecte(self):
+        binary = ffmpeg_tools.ffmpeg()
+        samples = tone(duration=0.2, amplitude=0.5)
+        with mock.patch.object(project_module.ffmpeg_tools, "ffmpeg",
+                               return_value=binary), \
+                mock.patch("shutil.which", return_value=None):
+            result = project_module._transform_audio(
+                samples, RATE, RATE, 0.5)
+        self.assertIsNotNone(result)
+        expected = samples.size * 0.5
+        self.assertLessEqual(abs(result.size - expected), 4)
 
 
 class TestJobs(unittest.TestCase):

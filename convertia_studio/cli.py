@@ -22,6 +22,30 @@ from .video import engine as video_engine
 from .video import formats as video_formats
 
 
+def _positive_float(text):
+    try:
+        value = float(text)
+    except (TypeError, ValueError) as error:
+        raise argparse.ArgumentTypeError(
+            "nombre positif attendu, reçu %r" % text) from error
+    if value != value or value in (float("inf"), float("-inf")) or value <= 0:
+        raise argparse.ArgumentTypeError(
+            "la valeur doit être un nombre positif (reçu %r)" % text)
+    return value
+
+
+def _fps_type(text):
+    try:
+        value = int(text)
+    except (TypeError, ValueError) as error:
+        raise argparse.ArgumentTypeError(
+            "fréquence entière attendue, reçu %r" % text) from error
+    if not 1 <= value <= 240:
+        raise argparse.ArgumentTypeError(
+            "la fréquence doit être comprise entre 1 et 240 i/s")
+    return value
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="convertia_studio",
@@ -47,7 +71,7 @@ def build_parser():
                         help="fréquence de sortie (par défaut celle de la source)")
     parser.add_argument("--mono", action="store_true", help="mixe en un canal")
     parser.add_argument("-Q", "--quality", type=int, metavar="1-100",
-                        help="qualité des images compressées (jpeg, webp, avif)")
+                        help="qualité des images compressées (jpeg, webp, heic, avif)")
     parser.add_argument("--resize", metavar="LxH",
                         help="redimensionne l'image : 1920x1080, 1280x ou x720 "
                              "ou 50%%")
@@ -70,10 +94,10 @@ def build_parser():
                         help="début de l'extrait (secondes ou mm:ss)")
     parser.add_argument("--end", metavar="TEMPS",
                         help="fin de l'extrait (secondes ou mm:ss)")
-    parser.add_argument("--fps", type=int, metavar="IMAGES/S",
-                        help="fréquence d'images de sortie")
-    parser.add_argument("--speed", type=float, metavar="FACTEUR",
-                        help="vitesse de lecture (0.5, 1.5, 2…)")
+    parser.add_argument("--fps", type=_fps_type, metavar="IMAGES/S",
+                        help="fréquence d'images de sortie (1 à 240)")
+    parser.add_argument("--speed", type=_positive_float, metavar="FACTEUR",
+                        help="vitesse de lecture positive (0.5, 1.5, 2…)")
     parser.add_argument("--fill", action="store_true",
                         help="remplir le cadre vidéo en rognant les bords")
     parser.add_argument("--no-audio", action="store_true",
