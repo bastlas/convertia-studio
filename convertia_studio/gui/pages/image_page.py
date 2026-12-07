@@ -118,6 +118,7 @@ class ImagePage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._info = None
+        self._pending_path = None
         self._format_key = "jpeg"
         self._busy = False
         self._crop = None
@@ -393,6 +394,10 @@ class ImagePage(QWidget):
                                                  icon_kind="spark")
         self.convert_button.clicked.connect(self.start_conversion)
         output.add(self.convert_button)
+        self.cancel_button = widgets.small_ghost("Annuler")
+        self.cancel_button.clicked.connect(self._cancel_conversion)
+        self.cancel_button.setVisible(False)
+        output.add(self.cancel_button)
         self.progress = widgets.GradientProgress()
         output.add(self.progress)
         self.status = QLabel("En attente d'une image")
@@ -590,6 +595,8 @@ class ImagePage(QWidget):
             not busy and has_source and bool(self.output_edit.text().strip()))
         self.convert_button.setText("Conversion…" if busy
                                     else "Convertir l'image")
+        self.cancel_button.setVisible(busy)
+        self.cancel_button.setEnabled(busy)
 
     def _update_format_hint(self):
         image_format = formats.get_format(self._format_key)
@@ -603,12 +610,6 @@ class ImagePage(QWidget):
         card = self._format_cards.get(key)
         if card is not None and not card.isChecked():
             card.setChecked(True)
-        image_format = formats.get_format(key)
-        if image_format.supports_quality:
-            self.quality_slider.blockSignals(True)
-            self.quality_slider.setValue(image_format.default_quality)
-            self.quality_slider.blockSignals(False)
-            self.quality_value.setText(str(image_format.default_quality))
         self._update_format_hint()
         self._sync_auto_output()
         self._refresh_controls()
@@ -634,6 +635,13 @@ class ImagePage(QWidget):
                            % widgets.elide(os.path.basename(path), 40),
                            theme.COLORS["amber"])
             return
+        self._pending_path = os.path.abspath(path)
+        if self._describe_worker is not None:
+            try:
+                self._describe_worker.done.disconnect()
+                self._describe_worker.failed.disconnect()
+            except (RuntimeError, TypeError):
+                pass
         self._set_note("Analyse de l'image…")
         self.status.setText("Analyse du fichier…")
         self.progress.set_indeterminate(True)
@@ -643,6 +651,8 @@ class ImagePage(QWidget):
         self._describe_worker.start()
 
     def _source_ready(self, info):
+        if self._pending_path and os.path.abspath(info.path) != self._pending_path:
+            return
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)
         self._info = info
@@ -962,6 +972,7 @@ class ImagePage(QWidget):
         self._convert_worker.progress.connect(self._on_progress)
         self._convert_worker.done.connect(self._on_finished)
         self._convert_worker.failed.connect(self._on_failed)
+        self._convert_worker.cancelled.connect(self._on_cancelled)
         self._convert_worker.start()
         if warnings:
             self._set_note("Encodage %s… · %s"
@@ -998,10 +1009,27 @@ class ImagePage(QWidget):
         self.statusMessage.emit("Échec de la conversion")
         self._refresh_controls()
 
+    def _cancel_conversion(self):
+        if self._convert_worker is not None and self._busy:
+            self._convert_worker.cancel()
+            self.cancel_button.setEnabled(False)
+            self.status.setText("Annulation…")
+
+    def _on_cancelled(self):
+        self._busy = False
+        self.progress.set_value(0)
+        self.status.setText("Conversion annulée")
+        self._set_note("Conversion annulée par l'utilisateur.",
+                       theme.COLORS["amber"])
+        self.statusMessage.emit("Conversion annulée")
+        self._refresh_controls()
+
     # -- fermeture ------------------------------------------------------
     def shutdown(self):
-        """Arrête les timers et attend les workers (évite un crash Qt)."""
+        """Annule la conversion, arrête les timers et attend les workers."""
         self._shutting_down = True
+        if self._convert_worker is not None and self._convert_worker.isRunning():
+            self._convert_worker.cancel()
         self._preview_timer.stop()
         self._estimate_timer.stop()
         for worker in (self._describe_worker, self._source_preview_worker,

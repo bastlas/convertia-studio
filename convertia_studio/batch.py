@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from . import SUPPORTED_PROJECT_SUFFIXES, jobs
 from .audio import formats as audio_formats
+from .cancellation import Cancelled, is_cancelled
 from .image import engine as image_engine
 from .image import formats as image_formats
 from .paths import normalize_path, same_path
@@ -187,21 +188,23 @@ def build_entries(scan_result, selected, formats_by_kind, source_root,
     return entries
 
 
-def convert_entry(entry, settings, progress=None):
+def convert_entry(entry, settings, progress=None, cancel=None):
     """Convertit une entrée vers son moteur (image, vidéo ou audio)."""
+    if is_cancelled(cancel):
+        raise Cancelled()
     directory = os.path.dirname(entry.destination)
     if directory:
         os.makedirs(directory, exist_ok=True)
     if entry.kind == "image":
         return image_engine.convert(entry.source, entry.destination,
                                     entry.format_key, settings,
-                                    progress=progress)
+                                    progress=progress, cancel=cancel)
     if entry.kind == "video":
         return video_engine.convert(entry.source, entry.destination,
                                     entry.format_key, settings,
-                                    progress=progress)
+                                    progress=progress, cancel=cancel)
     return jobs.convert(entry.source, entry.destination, entry.format_key,
-                        settings, progress=progress)
+                        settings, progress=progress, cancel=cancel)
 
 
 def size_label(size):

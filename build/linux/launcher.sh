@@ -33,6 +33,12 @@ if [ ! -f "$APP" ]; then
     exit 1
 fi
 [ -x "$APP" ] || chmod +x "$APP" 2>/dev/null || true
+if [ ! -x "$APP" ]; then
+    fail "Impossible de rendre $APP exécutable."
+    fail "Le dossier est peut-être monté avec l'option noexec (clé USB, /tmp…)."
+    fail "Décompressez l'archive dans votre dossier personnel puis relancez."
+    exit 1
+fi
 for extra in "$HERE/bin/ffmpeg" "$HERE/bin/ffprobe"; do
     [ -e "$extra" ] && { [ -x "$extra" ] || chmod +x "$extra" 2>/dev/null || true; }
 done
@@ -47,6 +53,12 @@ if [ $? -ne 0 ]; then
             fail "Cette distribution est trop ancienne pour ce binaire (glibc)."
             fail "Utilisez Ubuntu 22.04 ou plus récent, Debian 12, Fedora 36…"
             fail "ou demandez une compilation adaptée à votre système."
+            ;;
+        *"Permission denied"*)
+            fail ""
+            fail "Exécution refusée : le dossier est probablement monté sans"
+            fail "l'option exec (noexec). Décompressez l'archive ailleurs"
+            fail "(par exemple dans votre dossier personnel)."
             ;;
     esac
     exit 1
@@ -222,6 +234,20 @@ fi
 if [ "$CHECK_ONLY" -eq 1 ]; then
     info "Dépendances OK — Convertia Studio peut démarrer."
     exit 0
+fi
+
+# ---------------------------------------------------------------- affichage
+if [ "$CLI_MODE" -eq 0 ]; then
+    if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+        fail "Aucune session graphique détectée (DISPLAY et WAYLAND_DISPLAY vides)."
+        fail "Lancez ce script depuis votre session de bureau, ou utilisez --cli."
+        exit 1
+    fi
+    # Wayland sans XWayland : forcer la plateforme Qt correspondante.
+    if [ -z "${DISPLAY:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] \
+            && [ -z "${QT_QPA_PLATFORM:-}" ]; then
+        export QT_QPA_PLATFORM=wayland
+    fi
 fi
 
 cd "$HERE" || exit 1

@@ -69,6 +69,7 @@ from urllib.parse import quote
 import numpy as np
 
 from .. import ffmpeg_tools
+from ..cancellation import Cancelled, is_cancelled
 
 # --------------------------------------------------------------------------
 # Constantes du format
@@ -88,6 +89,11 @@ SAMPLE_FORMATS = {
 
 #: Nombre de blocs audio gardes en cache (1 Mio chacun au pire cas)
 BLOCK_CACHE_SIZE = 12
+
+#: Au-delà, on avertit l'utilisateur que le mixage peut manquer de mémoire.
+MEMORY_WARNING_BYTES = int(1.5 * 1024 ** 3)
+#: Au-delà, on refuse le mixage en mémoire avec un message explicite.
+MAX_RENDER_BYTES = int(6 * 1024 ** 3)
 
 APP_ID_AUDACITY = 0x41554459  # 'AUDY'
 
@@ -662,7 +668,7 @@ class Project:
             self._cache.popitem(last=False)
         return samples
 
-    def clip_samples(self, clip, sequence_index=0):
+    def clip_samples(self, clip, sequence_index=0, cancel=None):
         """Echantillons visibles d'un clip (float32, a la frequence du canal)."""
         first, count = clip.visible_range()
         if count <= 0:
@@ -670,6 +676,8 @@ class Project:
         out = np.zeros(count, dtype=np.float32)
         last = first + count
         for start, block_id in clip.sequences[sequence_index]:
+            if is_cancelled(cancel):
+                raise Cancelled()
             if block_id < 0:
                 continue  # silence : la sortie est deja a zero
             samples = self._block(block_id)
@@ -691,12 +699,15 @@ class Project:
                     end = max(end, clip.play_end)
         return end
 
-    def render(self, progress=None, mono=False, respect_mute_solo=True):
+    def render(self, progress=None, mono=False, respect_mute_solo=True,
+               cancel=None):
         """Mixe le projet.
 
         Retourne ``(echantillons, frequence)`` avec ``echantillons`` un tableau
         float32 de forme ``(n, 1)`` (mono) ou ``(n, 2)`` (stereo).
         """
+        if is_cancelled(cancel):
+            raise Cancelled()
         tracks = list(self.tracks)
         if respect_mute_solo:
             soloed = [track for track in tracks if track.solo]
@@ -714,21 +725,33 @@ class Project:
         total = int(round(self.duration() * self.rate)) + 1
         if total <= 1:
             raise Aup4Error("le projet ne contient aucun echantillon audio audible")
+        needed = total * out_channels * 4
+        if needed > MAX_RENDER_BYTES:
+            raise Aup4Error(
+                "projet trop volumineux pour un mixage en mémoire (%s). "
+                "Réduisez la durée, cochez « mono », ou exportez le projet "
+                "par parties depuis Audacity."
+                % _memory_label(needed))
         output = np.zeros((total, out_channels), dtype=np.float32)
 
         jobs = [channel for track in tracks for channel in track.channels]
         for index, channel in enumerate(jobs, 1):
+            if is_cancelled(cancel):
+                raise Cancelled()
             if progress:
                 progress(index / max(1, len(jobs)),
                          "piste %r (canal %d)" % (channel.name, channel.channel_index))
             group_size = _group_size(tracks, channel)
             for clip in channel.clips:
-                self._mix_clip(output, clip, channel, group_size, mono)
+                if is_cancelled(cancel):
+                    raise Cancelled()
+                self._mix_clip(output, clip, channel, group_size, mono,
+                               cancel=cancel)
         if progress:
             progress(1.0, "mixage termine")
         return output, self.rate
 
-    def _mix_clip(self, output, clip, channel, group_size, mono):
+    def _mix_clip(self, output, clip, channel, group_size, mono, cancel=None):
         start = int(round(clip.play_start * self.rate))
         if start >= len(output):
             return
@@ -739,7 +762,9 @@ class Project:
         mono_track = group_size <= 1 and clip.n_sequences == 1
 
         for index in range(clip.n_sequences):
-            samples = self.clip_samples(clip, index)
+            if is_cancelled(cancel):
+                raise Cancelled()
+            samples = self.clip_samples(clip, index, cancel=cancel)
             if samples.size == 0:
                 continue
 
@@ -750,7 +775,11 @@ class Project:
             if begin >= len(output) or samples.size == 0:
                 continue
 
+            if is_cancelled(cancel):
+                raise Cancelled()
             samples = self._transform(samples, clip, channel)
+            if is_cancelled(cancel):
+                raise Cancelled()
             samples = samples[:len(output) - begin]
             if samples.size == 0:
                 continue
@@ -848,6 +877,10 @@ def _group_size(tracks, channel):
         if any(candidate is channel for candidate in track.channels):
             return track.n_channels
     return 1
+
+
+def _memory_label(size):
+    return "%.1f Gio" % (size / (1024 ** 3))
 
 
 def _add_warning(warnings, message):

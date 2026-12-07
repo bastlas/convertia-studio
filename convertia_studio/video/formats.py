@@ -26,6 +26,10 @@ class VideoFormat:
     audio_copy_codecs: tuple = ()   # None = tout accepter (Matroska)
 
 
+#: Résolution maximale acceptée en sortie (8K).
+MAX_VIDEO_PIXELS = 7680 * 4320
+
+
 FORMATS = (
     VideoFormat(
         key="mp4", label="MP4 · H.264", extension=".mp4", container="mp4",

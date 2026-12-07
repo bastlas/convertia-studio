@@ -1,5 +1,26 @@
 # Journal des versions
 
+## 2.3.2 — 7 décembre 2026
+
+Robustesse (lot 1) :
+
+- **annulation** des conversions audio, image et vidéo, y compris le fichier en
+  cours d'un lot : bouton « Annuler », arrêt du processus ffmpeg, suppression
+  des fichiers partiels (écriture atomique dans un fichier temporaire) ;
+- la fermeture de la fenêtre annule la conversion en cours au lieu d'attendre
+  ou de laisser un worker derrière elle ;
+- lecture de `stderr` dans un thread séparé : plus de blocage possible sur un
+  ffmpeg bavard ;
+- avertissement d'écrêtage aussi pour FLAC/ALAC, et remontée des avertissements
+  d'étirement Audacity ;
+- garde-fous mémoire : image source 200 Mpx / sortie 120 Mpx, vidéo 8K, projet
+  audio limité à 6 Gio avec avertissement dès 1,5 Gio ;
+- gestion des vidéos à **durée inconnue** (découpe et estimation désactivées,
+  progression indéterminée) ;
+- le CRF et la qualité ne sont plus réinitialisés au changement de format ;
+- lanceur Linux : **Wayland pur**, absence de session graphique, dossier
+  `noexec` détectés avec un message clair.
+
 ## 2.3.1 — 7 décembre 2026
 
 Correctifs de robustesse (lot 0) :

@@ -115,6 +115,7 @@ class VideoPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._info = None
+        self._pending_path = None
         self._format_key = "mp4"
         self._busy = False
         self._estimate = None
@@ -415,6 +416,10 @@ class VideoPage(QWidget):
                                                  icon_kind="spark")
         self.convert_button.clicked.connect(self.start_conversion)
         output.add(self.convert_button)
+        self.cancel_button = widgets.small_ghost("Annuler")
+        self.cancel_button.clicked.connect(self._cancel_conversion)
+        self.cancel_button.setVisible(False)
+        output.add(self.cancel_button)
         self.progress = widgets.GradientProgress()
         output.add(self.progress)
         self.status = QLabel("En attente d'une vidéo")
@@ -598,6 +603,10 @@ class VideoPage(QWidget):
         if not self._info or self._busy:
             return
         info = self._info
+        if not info.duration:
+            self._estimate = None
+            self._update_compare()
+            return
         settings = self._settings()
         self._estimate = engine.estimate_size(info, self._format_key, settings)
         self._update_compare()
@@ -624,12 +633,13 @@ class VideoPage(QWidget):
                                     and self._info.has_audio)
         self.browse_output.setEnabled(not busy)
         self.output_edit.setEnabled(not busy)
-        self.start_spin.setEnabled(has_source and not busy)
-        self.end_spin.setEnabled(has_source and not busy)
-        self.scrub_slider.setEnabled(has_source and not busy)
+        has_duration = has_source and bool(self._info.duration)
+        self.start_spin.setEnabled(has_duration and not busy)
+        self.end_spin.setEnabled(has_duration and not busy)
+        self.scrub_slider.setEnabled(has_duration and not busy)
         self.grab_button.setEnabled(has_source and not busy)
-        self.start_here.setEnabled(has_source and not busy)
-        self.end_here.setEnabled(has_source and not busy)
+        self.start_here.setEnabled(has_duration and not busy)
+        self.end_here.setEnabled(has_duration and not busy)
         for card in self._format_cards.values():
             card.setEnabled(not busy and engine.format_supported(
                 card.format.key))
@@ -637,6 +647,8 @@ class VideoPage(QWidget):
             not busy and has_source and bool(self.output_edit.text().strip()))
         self.convert_button.setText("Conversion…" if busy
                                     else "Convertir la vidéo")
+        self.cancel_button.setVisible(busy)
+        self.cancel_button.setEnabled(busy)
 
     def _update_format_hint(self):
         video_format = formats.get_format(self._format_key)
@@ -653,9 +665,8 @@ class VideoPage(QWidget):
         video_format = formats.get_format(key)
         self.crf_slider.blockSignals(True)
         self.crf_slider.setRange(video_format.crf_min, video_format.crf_max)
-        self.crf_slider.setValue(video_format.default_crf)
         self.crf_slider.blockSignals(False)
-        self.crf_value.setText("CRF %d" % video_format.default_crf)
+        self.crf_value.setText("CRF %d" % self.crf_slider.value())
         self._update_format_hint()
         self._refresh_audio_combo()
         self._sync_auto_output()
@@ -727,6 +738,13 @@ class VideoPage(QWidget):
                            % widgets.elide(os.path.basename(path), 40),
                            theme.COLORS["amber"])
             return
+        self._pending_path = os.path.abspath(path)
+        if self._describe_worker is not None:
+            try:
+                self._describe_worker.done.disconnect()
+                self._describe_worker.failed.disconnect()
+            except (RuntimeError, TypeError):
+                pass
         self._set_note("Analyse de la vidéo…")
         self.status.setText("Analyse du fichier…")
         self.progress.set_indeterminate(True)
@@ -736,6 +754,8 @@ class VideoPage(QWidget):
         self._describe_worker.start()
 
     def _source_ready(self, info):
+        if self._pending_path and os.path.abspath(info.path) != self._pending_path:
+            return
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)
         self._info = info
@@ -781,6 +801,12 @@ class VideoPage(QWidget):
         self._sync_auto_output()
         self._update_scene_labels()
         self._preview_start()
+        if not info.duration:
+            self._estimate = None
+            self.after_label.setText("durée inconnue")
+            self.delta_pill.setText("—")
+            self.delta_pill.set_tint(theme.COLORS["text_faint"])
+            self.compare_bars.set_sizes(info.size, None, approximate=True)
 
         warnings = list(info.warnings)
         self._set_note(" ; ".join(warnings) if warnings else
@@ -936,6 +962,12 @@ class VideoPage(QWidget):
             return
         before = self._info.size
         after = self._estimate
+        if not self._info.duration and not self._estimate:
+            self.after_label.setText("durée inconnue")
+            self.compare_bars.set_sizes(before, None, approximate=True)
+            self.delta_pill.setText("—")
+            self.delta_pill.set_tint(theme.COLORS["text_faint"])
+            return
         self.compare_bars.set_sizes(before, after, approximate=True)
         if after and before:
             self.delta_pill.setText(image_engine.delta_label(before, after))
@@ -968,7 +1000,7 @@ class VideoPage(QWidget):
                             "du %s." % (extension, video_format.label))
         self._busy = True
         self._thumb_timer.stop()
-        self.progress.set_indeterminate(False)
+        self.progress.set_indeterminate(not bool(self._info.duration))
         self.progress.set_value(0)
         self._refresh_controls()
         self.status.setText("Conversion en cours…")
@@ -978,6 +1010,7 @@ class VideoPage(QWidget):
         self._convert_worker.progress.connect(self._on_progress)
         self._convert_worker.done.connect(self._on_finished)
         self._convert_worker.failed.connect(self._on_failed)
+        self._convert_worker.cancelled.connect(self._on_cancelled)
         self._convert_worker.start()
         self._set_note("Encodage %s…%s"
                        % (video_format.label,
@@ -990,13 +1023,15 @@ class VideoPage(QWidget):
 
     def _on_finished(self, result):
         self._busy = False
+        self.progress.set_indeterminate(False)
         self.progress.set_value(1.0)
         self._estimate = result["size"]
         self._update_compare()
+        duration_label = (engine.format_duration(result["duration"])
+                          if result["duration"] else "durée inconnue")
         self.status.setText("Terminé — %s · %d × %d px · %s · %s"
                             % (result["format"].label, result["width"],
-                               result["height"],
-                               engine.format_duration(result["duration"]),
+                               result["height"], duration_label,
                                widgets.human_size(result["size"])))
         delta = image_engine.delta_label(result["source_size"],
                                          result["size"])
@@ -1008,16 +1043,35 @@ class VideoPage(QWidget):
 
     def _on_failed(self, message):
         self._busy = False
+        self.progress.set_indeterminate(False)
         self.progress.set_value(0)
         self.status.setText("Échec de la conversion")
         self._set_note(message, theme.COLORS["red"])
         self.statusMessage.emit("Échec de la conversion")
         self._refresh_controls()
 
+    def _cancel_conversion(self):
+        if self._convert_worker is not None and self._busy:
+            self._convert_worker.cancel()
+            self.cancel_button.setEnabled(False)
+            self.status.setText("Annulation…")
+
+    def _on_cancelled(self):
+        self._busy = False
+        self.progress.set_indeterminate(False)
+        self.progress.set_value(0)
+        self.status.setText("Conversion annulée")
+        self._set_note("Conversion annulée par l'utilisateur.",
+                       theme.COLORS["amber"])
+        self.statusMessage.emit("Conversion annulée")
+        self._refresh_controls()
+
     # -- fermeture ------------------------------------------------------
     def shutdown(self):
-        """Arrête les timers et attend les workers (évite un crash Qt)."""
+        """Annule la conversion, arrête les timers et attend les workers."""
         self._shutting_down = True
+        if self._convert_worker is not None and self._convert_worker.isRunning():
+            self._convert_worker.cancel()
         self._thumb_timer.stop()
         for worker in (self._describe_worker, self._thumb_worker,
                        self._convert_worker):

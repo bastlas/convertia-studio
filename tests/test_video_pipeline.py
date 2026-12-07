@@ -101,6 +101,24 @@ class VideoTestCase(unittest.TestCase):
         self.assertTrue(data.startswith(b"\x89PNG"))
         self.assertGreater(len(data), 200)
 
+    def test_duree_source_inconnue(self):
+        from dataclasses import replace
+
+        settings = engine.VideoSettings(start=0.0, end=None)
+        self.assertEqual(settings.duration(None), 0.0)
+        info = replace(engine.describe(self.sample), duration=None)
+        command = engine.build_command(
+            info, self.path("x.mp4"), "mp4",
+            engine.VideoSettings(start=1.0, end=None))
+        self.assertNotIn("-t", command)
+
+    def test_resolution_trop_grande(self):
+        destination = self.path("trop-grand.mp4")
+        with self.assertRaises(engine.VideoError):
+            engine.convert(self.sample, destination, "mp4",
+                           engine.VideoSettings(width=8000, height=8000))
+        self.assertFalse(os.path.exists(destination))
+
     def test_estimation_varie_avec_la_qualite(self):
         info = engine.describe(self.sample)
         low = engine.estimate_size(info, "mp4", engine.VideoSettings(
@@ -149,6 +167,18 @@ class VideoTestCase(unittest.TestCase):
         self.assertEqual((output.width, output.height), (160, 120))
         self.assertEqual(output.container, "MOV")
         self.assertTrue(output.has_audio)
+
+    def test_conversion_annulee(self):
+        from convertia_studio.cancellation import Cancelled, CancelToken
+
+        destination = self.path("annule.mp4")
+        token = CancelToken()
+        token.cancel()
+        with self.assertRaises(Cancelled):
+            engine.convert(self.sample, destination, "mp4",
+                           engine.VideoSettings(crf=30, speed="fast"),
+                           cancel=token)
+        self.assertFalse(os.path.exists(destination))
 
     def test_conversion_sans_audio(self):
         destination = self.path("muet.mp4")

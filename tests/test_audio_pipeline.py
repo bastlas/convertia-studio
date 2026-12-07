@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from convertia_studio import ffmpeg_tools, jobs  # noqa: E402
+from convertia_studio.cancellation import Cancelled, CancelToken  # noqa: E402
 from convertia_studio.audio import formats  # noqa: E402
 from convertia_studio.audio import project as project_module  # noqa: E402
 from convertia_studio.audio.project import Project  # noqa: E402
@@ -248,6 +249,19 @@ class TestJobs(unittest.TestCase):
         self.assertTrue(os.path.isfile(destination))
         self.assertGreater(result["size"], 1000)
         self.assertEqual(result["format"].key, "mp3")
+
+    def test_conversion_annulee(self):
+        samples = tone(duration=0.2, amplitude=0.5)
+        source = os.path.join(self._tmp.name, "source.wav")
+        formats.write_wav(source, np.stack([samples, samples], axis=1), RATE,
+                          "16")
+        destination = os.path.join(self._tmp.name, "annule.mp3")
+        token = CancelToken()
+        token.cancel()
+        with self.assertRaises(Cancelled):
+            jobs.convert(source, destination, "mp3", {"bitrate": "128k"},
+                         cancel=token)
+        self.assertFalse(os.path.exists(destination))
 
     def test_entree_audio_quelconque(self):
         if formats.ffmpeg_tools.ffmpeg() is None:

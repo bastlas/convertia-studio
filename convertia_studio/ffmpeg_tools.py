@@ -15,10 +15,145 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+from collections import deque
+
+from .cancellation import Cancelled, is_cancelled
 
 
 class FFmpegMissingError(Exception):
     """ffmpeg est introuvable."""
+
+
+class FFmpegError(Exception):
+    """ffmpeg a échoué (message avec les dernières lignes de journal)."""
+
+
+def run_ffmpeg(command, *, label="encodage", duration=None, on_progress=None,
+               cancel=None, input_writer=None):
+    """Exécute ffmpeg en suivant la progression et sans bloquer sur stderr.
+
+    ``input_writer(stream, is_cancelled)`` écrit sur stdin si nécessaire.
+    ``on_progress(fraction, message)`` est appelé pour les lignes de progression.
+    Lève :class:`cancellation.Cancelled` si ``cancel`` est demandé, ou
+    :class:`FFmpegError` en cas d'échec.
+    """
+    if is_cancelled(cancel):
+        raise Cancelled()
+
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE if input_writer else subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL if input_writer else subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **hidden_window_kwargs())
+
+    errors = deque(maxlen=30)
+
+    def _read_errors():
+        try:
+            for raw in process.stderr:
+                errors.append(raw.decode("utf-8", "replace").rstrip())
+        except (OSError, ValueError):
+            pass
+
+    reader = threading.Thread(target=_read_errors, daemon=True)
+    reader.start()
+
+    stop = threading.Event()
+    cancelled = [False]
+
+    def _watch_cancel():
+        while not stop.is_set() and process.poll() is None:
+            if is_cancelled(cancel) and not cancelled[0]:
+                cancelled[0] = True
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+                return
+            stop.wait(0.2)
+
+    watcher = None
+    if cancel is not None:
+        watcher = threading.Thread(target=_watch_cancel, daemon=True)
+        watcher.start()
+
+    speed = ""
+    try:
+        if input_writer is not None:
+            try:
+                input_writer(process.stdin, lambda: is_cancelled(cancel))
+            except BrokenPipeError:
+                pass
+            except Cancelled:
+                cancelled[0] = True
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+            finally:
+                try:
+                    process.stdin.close()
+                except (BrokenPipeError, OSError):
+                    pass
+        else:
+            total_us = (duration or 0) * 1_000_000
+            for raw in process.stdout:
+                if is_cancelled(cancel):
+                    cancelled[0] = True
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+                    break
+                if not on_progress or not total_us:
+                    continue
+                line = raw.decode("utf-8", "replace").strip()
+                if line.startswith("speed="):
+                    value = line.split("=", 1)[1].strip()
+                    if value and value != "N/A":
+                        speed = " · ×%s" % value.rstrip("x")
+                elif line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                    try:
+                        done = int(line.split("=", 1)[1])
+                    except ValueError:
+                        continue
+                    if done >= 0:
+                        on_progress(min(0.99, done / total_us),
+                                    "%s%s" % (label, speed))
+    except KeyboardInterrupt:
+        cancelled[0] = True
+        try:
+            process.terminate()
+        except OSError:
+            pass
+        raise
+    finally:
+        stop.set()
+        if process.stdout is not None:
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except OSError:
+                pass
+            process.wait()
+        reader.join(timeout=2)
+        if watcher is not None:
+            watcher.join(timeout=1)
+
+    if cancelled[0] or is_cancelled(cancel):
+        raise Cancelled()
+    if process.returncode != 0:
+        message = "\n".join(list(errors)[-8:]) or "(sans message)"
+        raise FFmpegError("ffmpeg a échoué (code %d) :\n%s"
+                          % (process.returncode, message))
 
 
 def hidden_window_kwargs():

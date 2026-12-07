@@ -194,6 +194,7 @@ class MainWindow(QMainWindow):
         self.video_page.statusMessage.connect(self.footer_status.setText)
 
         self._shutting_down = False
+        self._batch_dialog = None
         self.setAcceptDrops(True)
         QShortcut(QKeySequence.StandardKey.Open, self, activated=self.open_file)
         QShortcut(QKeySequence("Ctrl+Return"), self,
@@ -207,6 +208,8 @@ class MainWindow(QMainWindow):
         if self._shutting_down:
             return
         self._shutting_down = True
+        if self._batch_dialog is not None:
+            self._batch_dialog.shutdown()
         for page in (self.audio_page, self.image_page, self.video_page):
             page.shutdown()
 
@@ -275,7 +278,11 @@ class MainWindow(QMainWindow):
             "audio": self.audio_page.batch_template(),
         }
         dialog = BatchDialog(folder, templates, self)
-        dialog.exec()
+        self._batch_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._batch_dialog = None
 
     def open_file(self):
         widget = self.pages.currentWidget()

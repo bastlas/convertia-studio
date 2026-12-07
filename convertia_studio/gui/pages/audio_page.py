@@ -110,7 +110,8 @@ class AudioPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._source = None            # SourceInfo
+        self._source = None                  # SourceInfo
+        self._pending_path = None
         self._format_key = "mp4"
         self._describe_worker = None
         self._convert_worker = None
@@ -262,6 +263,10 @@ class AudioPage(QWidget):
         self.convert_button = widgets.NeonButton("Convertir", icon_kind="spark")
         self.convert_button.clicked.connect(self.start_conversion)
         action.add(self.convert_button)
+        self.cancel_button = widgets.small_ghost("Annuler")
+        self.cancel_button.clicked.connect(self._cancel_conversion)
+        self.cancel_button.setVisible(False)
+        action.add(self.cancel_button)
         self.progress = widgets.GradientProgress()
         action.add(self.progress)
         self.status = QLabel("En attente d'un fichier")
@@ -307,6 +312,8 @@ class AudioPage(QWidget):
             not self._busy and self._source is not None
             and bool(self.output_edit.text().strip()))
         self.convert_button.setText("Conversion…" if self._busy else "Convertir")
+        self.cancel_button.setVisible(self._busy)
+        self.cancel_button.setEnabled(self._busy)
         self._update_size_hint()
 
     def _update_size_hint(self):
@@ -361,6 +368,13 @@ class AudioPage(QWidget):
         if self._busy:
             return
         path = os.fspath(path)
+        self._pending_path = os.path.abspath(path)
+        if self._describe_worker is not None:
+            try:
+                self._describe_worker.done.disconnect()
+                self._describe_worker.failed.disconnect()
+            except (RuntimeError, TypeError):
+                pass
         self.console.divider()
         self.console.info("Analyse de %s…" % widgets.elide(path, 60))
         self.status.setText("Analyse du fichier…")
@@ -371,6 +385,8 @@ class AudioPage(QWidget):
         self._describe_worker.start()
 
     def _source_ready(self, info):
+        if self._pending_path and os.path.abspath(info.path) != self._pending_path:
+            return
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)
         self._source = info
@@ -448,6 +464,7 @@ class AudioPage(QWidget):
         self._convert_worker.progress.connect(self._on_progress)
         self._convert_worker.done.connect(self._on_finished)
         self._convert_worker.failed.connect(self._on_failed)
+        self._convert_worker.cancelled.connect(self._on_cancelled)
         self._convert_worker.start()
 
     def _on_progress(self, fraction, message):
@@ -476,10 +493,26 @@ class AudioPage(QWidget):
         self.statusMessage.emit("Échec de la conversion")
         self._refresh_controls()
 
+    def _cancel_conversion(self):
+        if self._convert_worker is not None and self._busy:
+            self._convert_worker.cancel()
+            self.cancel_button.setEnabled(False)
+            self.status.setText("Annulation…")
+
+    def _on_cancelled(self):
+        self._busy = False
+        self.progress.set_value(0)
+        self.status.setText("Conversion annulée")
+        self.console.warn("Conversion annulée par l'utilisateur.")
+        self.statusMessage.emit("Conversion annulée")
+        self._refresh_controls()
+
     # -- fermeture ------------------------------------------------------
     def shutdown(self):
-        """Attend les workers avant la destruction de la fenêtre."""
+        """Annule la conversion en cours puis attend les workers."""
         self._shutting_down = True
+        if self._convert_worker is not None and self._convert_worker.isRunning():
+            self._convert_worker.cancel()
         for worker in (self._describe_worker, self._convert_worker):
             if worker is not None and worker.isRunning():
                 worker.wait()

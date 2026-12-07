@@ -8,6 +8,7 @@ recadrage, rotation, miroir, redimensionnement.
 from __future__ import annotations
 
 import io
+import math
 import os
 import tempfile
 import time
@@ -15,6 +16,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from ..cancellation import Cancelled, is_cancelled
 from ..paths import same_path
 from . import formats
 
@@ -34,6 +36,11 @@ except Exception:  # noqa: BLE001 - dépendance facultative
 
 #: Limite de sécurité pour les aperçus (bords les plus longs).
 PREVIEW_MAX_SIDE = 1600
+
+#: Limite de sécurité pour une image produite (environ 480 Mio en RVB).
+MAX_OUTPUT_PIXELS = 120_000_000
+#: Limite de sécurité pour le décodage d'une source (environ 600 Mio en RVB).
+MAX_SOURCE_PIXELS = 200_000_000
 
 
 class ImageError(Exception):
@@ -263,6 +270,11 @@ def _load_raw(path):
                          "est absente.")
     try:
         with rawpy.imread(path) as raw:
+            width, height = raw.sizes.width, raw.sizes.height
+            if width * height > MAX_SOURCE_PIXELS:
+                raise ImageError(
+                    "image RAW trop grande : %d × %d px (limite %.0f Mpx)."
+                    % (width, height, MAX_SOURCE_PIXELS / 1_000_000))
             pixels = raw.postprocess(use_camera_wb=True, output_bps=8,
                                      no_auto_bright=False)
     except Exception as error:  # noqa: BLE001 - erreur LibRaw
@@ -292,6 +304,12 @@ def load(path):
         raise ImageError("impossible d'ouvrir l'image : %s" % error) from error
 
     warnings = []
+    if source.width * source.height > MAX_SOURCE_PIXELS:
+        source.close()
+        raise ImageError(
+            "image source trop grande : %d × %d px (limite %.0f Mpx)."
+            % (source.width, source.height,
+               MAX_SOURCE_PIXELS / 1_000_000))
     try:
         source.load()
         frames = int(getattr(source, "n_frames", 1) or 1)
@@ -361,6 +379,16 @@ def apply_transform(image, settings):
             if steps:
                 result = result.transpose(transforms[steps])
         else:
+            radians = math.radians(angle)
+            cos, sin = abs(math.cos(radians)), abs(math.sin(radians))
+            rotated_w = result.width * cos + result.height * sin
+            rotated_h = result.width * sin + result.height * cos
+            if rotated_w * rotated_h > MAX_OUTPUT_PIXELS:
+                raise ImageError(
+                    "rotation trop grande : %.0f Mpx après rotation "
+                    "(limite %.0f Mpx)."
+                    % (rotated_w * rotated_h / 1_000_000,
+                       MAX_OUTPUT_PIXELS / 1_000_000))
             if _has_alpha(result):
                 fill = (0, 0, 0, 0)
             else:
@@ -386,8 +414,17 @@ def apply_transform(image, settings):
             target = (max(1, round(result.width * height / result.height)),
                       max(1, height))
         if target != result.size:
+            if target[0] * target[1] > MAX_OUTPUT_PIXELS:
+                raise ImageError(
+                    "redimensionnement trop grand : %d × %d px (limite "
+                    "%.0f Mpx)." % (target[0], target[1],
+                                   MAX_OUTPUT_PIXELS / 1_000_000))
             result = result.resize(target, Image.Resampling.LANCZOS)
 
+    if result.width * result.height > MAX_OUTPUT_PIXELS:
+        raise ImageError(
+            "image de sortie trop grande : %d × %d px (limite %.0f Mpx)."
+            % (result.width, result.height, MAX_OUTPUT_PIXELS / 1_000_000))
     return result
 
 
@@ -546,7 +583,7 @@ def estimate(path, settings, format_key):
     return len(data), width, height
 
 
-def convert(source, dest, format_key, settings, progress=None):
+def convert(source, dest, format_key, settings, progress=None, cancel=None):
     """Convertit ``source`` vers ``dest`` et retourne un compte rendu."""
     source = os.fspath(source)
     dest = os.fspath(dest)
@@ -554,6 +591,8 @@ def convert(source, dest, format_key, settings, progress=None):
         raise ImageError("fichier introuvable : %s" % source)
     if same_path(source, dest):
         raise ImageError("le fichier de sortie ne peut pas être la source")
+    if is_cancelled(cancel):
+        raise Cancelled()
     directory = os.path.dirname(os.path.abspath(dest))
     if directory and not os.path.isdir(directory):
         raise ImageError("dossier de sortie introuvable : %s" % directory)
@@ -563,11 +602,17 @@ def convert(source, dest, format_key, settings, progress=None):
     source_size = os.path.getsize(source)
     _report(progress, 0.05, "lecture de l'image…")
     loaded = load(source)
+    if is_cancelled(cancel):
+        raise Cancelled()
     _report(progress, 0.3, "application des transformations…")
     image = apply_transform(loaded.image, settings)
+    if is_cancelled(cancel):
+        raise Cancelled()
     _report(progress, 0.6, "encodage %s…" % image_format.label)
     data = encode(image, format_key, settings.quality,
                   icc_profile=loaded.icc_profile)
+    if is_cancelled(cancel):
+        raise Cancelled()
     _report(progress, 0.92, "écriture du fichier…")
 
     temporary = None

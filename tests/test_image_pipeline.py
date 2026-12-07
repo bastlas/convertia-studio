@@ -158,6 +158,12 @@ class TestTransformations(unittest.TestCase):
             loaded.image, engine.ImageSettings(width=200))
         self.assertEqual(result.size, (200, 150))
 
+    def test_dimensions_trop_grandes_refusees(self):
+        image = Image.new("RGB", (10, 10))
+        with self.assertRaises(engine.ImageError):
+            engine.apply_transform(
+                image, engine.ImageSettings(width=60000, height=60000))
+
     def test_angle_libre_agrandit(self):
         loaded = engine.load(self.source)
         result = engine.apply_transform(
@@ -315,6 +321,18 @@ class TestEncodage(unittest.TestCase):
         self.assertTrue(high.startswith(b"\xff\xd8"))
         self.assertLess(len(low), len(high))
         self.assertEqual((width, height), (300, 200))
+
+    def test_conversion_annulee(self):
+        from convertia_studio.cancellation import Cancelled, CancelToken
+
+        source = make_image(self.path("source.png"))
+        destination = self.path("annule.png")
+        token = CancelToken()
+        token.cancel()
+        with self.assertRaises(Cancelled):
+            engine.convert(source, destination, "png",
+                           engine.ImageSettings(), cancel=token)
+        self.assertFalse(os.path.exists(destination))
 
     def test_meme_chemin_refuse(self):
         source = make_image(self.path("source.png"))

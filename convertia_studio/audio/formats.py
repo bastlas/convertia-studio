@@ -13,12 +13,12 @@ from __future__ import annotations
 import math
 import os
 import struct
-import subprocess
 from dataclasses import dataclass
 
 import numpy as np
 
 from .. import ffmpeg_tools
+from ..cancellation import Cancelled, is_cancelled
 
 #: Débits proposés dans l'interface pour les formats avec perte
 BITRATE_CHOICES = ("96k", "128k", "160k", "192k", "256k", "320k")
@@ -155,8 +155,11 @@ def _channel_args(options):
 # --------------------------------------------------------------------------
 
 
-def encode_samples(dest, samples, rate, format_key, options=None, on_progress=None):
+def encode_samples(dest, samples, rate, format_key, options=None,
+                   on_progress=None, cancel=None):
     """Écrit un mix numpy (float32, (n, canaux)) dans ``dest``."""
+    if is_cancelled(cancel):
+        raise Cancelled()
     fmt = get_format(format_key)
     options = options or {}
     samples = np.ascontiguousarray(samples, dtype=np.float32)
@@ -179,12 +182,15 @@ def encode_samples(dest, samples, rate, format_key, options=None, on_progress=No
     command += codec_args(fmt, options) + _rate_args(options) + _channel_args(options)
     command += _muxer_args(fmt)
     command.append(dest)
-    _pipe(command, samples, len(samples), on_progress, fmt)
+    _pipe(command, samples, len(samples), on_progress, fmt, cancel=cancel)
     return dest
 
 
-def encode_file(dest, source, format_key, options=None, on_progress=None):
+def encode_file(dest, source, format_key, options=None, on_progress=None,
+                cancel=None):
     """Convertit un fichier média quelconque vers ``dest`` (via ffmpeg)."""
+    if is_cancelled(cancel):
+        raise Cancelled()
     fmt = get_format(format_key)
     options = options or {}
     binary = ffmpeg_tools.require_ffmpeg()
@@ -193,7 +199,8 @@ def encode_file(dest, source, format_key, options=None, on_progress=None):
     command += codec_args(fmt, options) + _rate_args(options) + _channel_args(options)
     command += _muxer_args(fmt)
     command.append(dest)
-    _run(command, on_progress, fmt, duration=options.get("duration"))
+    _run(command, on_progress, fmt, duration=options.get("duration"),
+         cancel=cancel)
     return dest
 
 
@@ -295,54 +302,31 @@ def write_aiff(dest, samples, rate, depth="24"):
 # --------------------------------------------------------------------------
 
 
-def _pipe(command, samples, total, on_progress, fmt):
-    process = subprocess.Popen(command, stdin=subprocess.PIPE,
-                               stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE,
-                               **ffmpeg_tools.hidden_window_kwargs())
+def _pipe(command, samples, total, on_progress, fmt, cancel=None):
     chunk = 1 << 18
-    try:
+
+    def write(stream, cancelled):
         for start in range(0, total, chunk):
-            process.stdin.write(
+            if cancelled():
+                raise Cancelled()
+            stream.write(
                 np.ascontiguousarray(samples[start:start + chunk]).tobytes())
             if on_progress:
                 on_progress(min(1.0, (start + chunk * 0.5) / total),
                             "encodage %s" % fmt.label)
-    except BrokenPipeError:
-        pass
-    finally:
-        try:
-            process.stdin.close()
-        except BrokenPipeError:
-            pass
-    _finish(process)
+
+    try:
+        ffmpeg_tools.run_ffmpeg(command, label="encodage %s" % fmt.label,
+                                cancel=cancel, input_writer=write)
+    except ffmpeg_tools.FFmpegError as error:
+        raise FormatError(str(error)) from error
 
 
-def _run(command, on_progress, fmt, duration=None):
+def _run(command, on_progress, fmt, duration=None, cancel=None):
     """Lance ffmpeg et suit son avancement (option ``-progress pipe:1``)."""
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               **ffmpeg_tools.hidden_window_kwargs())
-    total_us = (duration or 0) * 1_000_000
-    for raw in process.stdout:
-        if not on_progress or not total_us:
-            continue
-        line = raw.decode("utf-8", "replace").strip()
-        if line.startswith("out_time_ms=") or line.startswith("out_time_us="):
-            try:
-                done = int(line.split("=", 1)[1])
-            except ValueError:
-                continue
-            if done >= 0:
-                on_progress(min(0.99, done / total_us), "encodage %s" % fmt.label)
-    process.stdout.close()
-    _finish(process)
-
-
-def _finish(process):
-    errors = process.stderr.read().decode("utf-8", "replace").strip()
-    process.stderr.close()
-    code = process.wait()
-    if code != 0:
-        raise FormatError("ffmpeg a échoué (code %d) :\n%s"
-                          % (code, errors or "(sans message)"))
+    try:
+        ffmpeg_tools.run_ffmpeg(
+            command, label="encodage %s" % fmt.label, duration=duration,
+            on_progress=on_progress, cancel=cancel)
+    except ffmpeg_tools.FFmpegError as error:
+        raise FormatError(str(error)) from error

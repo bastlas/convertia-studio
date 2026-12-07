@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QThread, Signal
 
 from .. import jobs
+from ..cancellation import Cancelled, CancelToken
 
 
 class DescribeWorker(QThread):
@@ -30,6 +31,7 @@ class ConvertWorker(QThread):
     progress = Signal(float, str)
     done = Signal(dict)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, source, dest, format_key, options, parent=None):
         super().__init__(parent)
@@ -37,13 +39,20 @@ class ConvertWorker(QThread):
         self._dest = dest
         self._format_key = format_key
         self._options = options
+        self._cancel = CancelToken()
+
+    def cancel(self):
+        self._cancel.cancel()
 
     def run(self):
         try:
             result = jobs.convert(
                 self._source, self._dest, self._format_key, self._options,
-                progress=lambda fraction, message: self.progress.emit(fraction, message))
+                progress=lambda fraction, message: self.progress.emit(fraction, message),
+                cancel=self._cancel)
             self.done.emit(result)
+        except Cancelled:
+            self.cancelled.emit()
         except Exception as error:  # noqa: BLE001 - message destiné à l'utilisateur
             self.failed.emit(str(error))
 
@@ -147,6 +156,7 @@ class ImageConvertWorker(QThread):
     progress = Signal(float, str)
     done = Signal(dict)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, source, dest, format_key, settings, parent=None):
         super().__init__(parent)
@@ -154,6 +164,10 @@ class ImageConvertWorker(QThread):
         self._dest = dest
         self._format_key = format_key
         self._settings = settings
+        self._cancel = CancelToken()
+
+    def cancel(self):
+        self._cancel.cancel()
 
     def run(self):
         try:
@@ -162,8 +176,10 @@ class ImageConvertWorker(QThread):
             result = engine.convert(
                 self._source, self._dest, self._format_key, self._settings,
                 progress=lambda fraction, message: self.progress.emit(
-                    fraction, message))
+                    fraction, message), cancel=self._cancel)
             self.done.emit(result)
+        except Cancelled:
+            self.cancelled.emit()
         except Exception as error:  # noqa: BLE001 - message destiné à l'utilisateur
             self.failed.emit(str(error))
 
@@ -217,6 +233,7 @@ class VideoConvertWorker(QThread):
     progress = Signal(float, str)
     done = Signal(dict)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, source, dest, format_key, settings, parent=None):
         super().__init__(parent)
@@ -224,6 +241,10 @@ class VideoConvertWorker(QThread):
         self._dest = dest
         self._format_key = format_key
         self._settings = settings
+        self._cancel = CancelToken()
+
+    def cancel(self):
+        self._cancel.cancel()
 
     def run(self):
         try:
@@ -232,8 +253,10 @@ class VideoConvertWorker(QThread):
             result = engine.convert(
                 self._source, self._dest, self._format_key, self._settings,
                 progress=lambda fraction, message: self.progress.emit(
-                    fraction, message))
+                    fraction, message), cancel=self._cancel)
             self.done.emit(result)
+        except Cancelled:
+            self.cancelled.emit()
         except Exception as error:  # noqa: BLE001 - message destiné à l'utilisateur
             self.failed.emit(str(error))
 
@@ -245,16 +268,16 @@ class BatchWorker(QThread):
     itemProgress = Signal(int, float, str)
     itemDone = Signal(int, dict)
     itemFailed = Signal(int, str)
-    allDone = Signal(int, int, int)   # convertis, échecs, restants
+    allDone = Signal(int, int, int, bool)   # convertis, échecs, restants, annulé
 
     def __init__(self, entries, settings_by_kind, parent=None):
         super().__init__(parent)
         self._entries = entries
         self._settings = settings_by_kind
-        self._cancelled = False
+        self._cancel = CancelToken()
 
     def cancel(self):
-        self._cancelled = True
+        self._cancel.cancel()
 
     def run(self):
         from .. import batch
@@ -262,19 +285,26 @@ class BatchWorker(QThread):
         converted = 0
         failed = 0
         processed = 0
+        cancelled = False
         for index, entry in enumerate(self._entries):
-            if self._cancelled:
+            if self._cancel.is_set():
+                cancelled = True
                 break
             self.itemStarted.emit(index, entry.source)
             try:
                 result = batch.convert_entry(
                     entry, self._settings.get(entry.kind),
                     progress=lambda fraction, message, index=index:
-                    self.itemProgress.emit(index, fraction, message))
+                    self.itemProgress.emit(index, fraction, message),
+                    cancel=self._cancel)
                 converted += 1
                 self.itemDone.emit(index, result)
+            except Cancelled:
+                cancelled = True
+                break
             except Exception as error:  # noqa: BLE001 - message utilisateur
                 failed += 1
                 self.itemFailed.emit(index, str(error))
             processed += 1
-        self.allDone.emit(converted, failed, len(self._entries) - processed)
+        self.allDone.emit(converted, failed,
+                          len(self._entries) - processed, cancelled)

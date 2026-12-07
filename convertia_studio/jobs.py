@@ -13,11 +13,13 @@ Qt utilisent les mêmes fonctions.
 from __future__ import annotations
 
 import os
+import tempfile
 import time
 from dataclasses import dataclass, field
 
 from . import SUPPORTED_PROJECT_SUFFIXES, ffmpeg_tools
 from .audio import formats
+from .cancellation import Cancelled, is_cancelled
 from .audio.project import Aup4Error, Project, format_duration
 from .paths import same_path
 
@@ -91,6 +93,7 @@ def _describe_project(path):
             "Fréquence %g Hz · %d bloc%s audio" % (
                 project.rate, project.block_count, _plural(project.block_count)),
         ]
+        warnings = []
         for index, track in enumerate(project.tracks, 1):
             flags = []
             if track.mute:
@@ -101,13 +104,34 @@ def _describe_project(path):
                 index, track.name or "piste", track.width, track.gain,
                 " [%s]" % ", ".join(flags) if flags else ""))
         channels = 2 if any(t.width == "stereo" for t in project.tracks) else 1
+        needed = int(round(duration * project.rate)) * 2 * 4
+        if needed > project_memory_warning():
+            warnings.append(
+                "projet volumineux : environ %s de RAM pour le mixage stéréo ; "
+                "le mode mono ou un export par parties est recommandé"
+                % _memory_label(needed))
         return SourceInfo(
             path=path, kind="audacity", title=os.path.basename(path),
             duration=duration, sample_rate=project.rate,
             channels=channels, details=details,
-            warnings=list(project.warnings))
+            warnings=warnings + list(project.warnings))
     finally:
         project.close()
+
+
+def project_memory_warning():
+    from .audio.project import MEMORY_WARNING_BYTES
+
+    return MEMORY_WARNING_BYTES
+
+
+def _add_project_warning(project, message):
+    if message not in project.warnings:
+        project.warnings.append(message)
+
+
+def _memory_label(size):
+    return "%.1f Gio" % (size / (1024 ** 3))
 
 
 def _describe_audio(path):
@@ -148,8 +172,8 @@ def default_output_path(source, format_key, directory=None):
     return candidate
 
 
-def convert(source, dest, format_key, options=None, progress=None):
-    """Convertit ``source`` vers ``dest``.
+def convert(source, dest, format_key, options=None, progress=None, cancel=None):
+    """Convertit ``source`` vers ``dest`` (écriture atomique, annulable).
 
     ``progress`` est appelé avec ``(fraction, message)``.  Retourne un
     dictionnaire décrivant le fichier produit.
@@ -159,28 +183,51 @@ def convert(source, dest, format_key, options=None, progress=None):
     started = time.time()
     if same_path(source, dest):
         raise ConvertError("le fichier de sortie ne peut pas être la source")
+    if is_cancelled(cancel):
+        raise Cancelled()
 
     directory = os.path.dirname(os.path.abspath(dest))
     if directory and not os.path.isdir(directory):
         raise ConvertError("dossier de sortie introuvable : %s" % directory)
 
     info = describe(source)
+    if is_cancelled(cancel):
+        raise Cancelled()
     if progress:
         progress(0.0, "préparation…")
 
-    if info.kind == "audacity":
-        _convert_project(source, dest, fmt, options, progress)
-    else:
-        options.setdefault("duration", info.duration)
-        _report(progress, 0.05, "conversion %s → %s" % (info.kind_label, fmt.label))
-        try:
-            formats.encode_file(dest, source, format_key, options,
-                                on_progress=lambda f, m: _report(progress, f, m))
-        except formats.FormatError as error:
-            raise ConvertError(str(error)) from error
+    handle, temporary = tempfile.mkstemp(
+        dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)
+    os.close(handle)
+    project_warnings = []
+    try:
+        if info.kind == "audacity":
+            project_warnings = _convert_project(
+                source, temporary, fmt, options, progress, cancel=cancel)
+        else:
+            options.setdefault("duration", info.duration)
+            _report(progress, 0.05, "conversion %s → %s"
+                    % (info.kind_label, fmt.label))
+            try:
+                formats.encode_file(
+                    temporary, source, format_key, options,
+                    on_progress=lambda f, m: _report(progress, f, m),
+                    cancel=cancel)
+            except formats.FormatError as error:
+                raise ConvertError(str(error)) from error
+        if is_cancelled(cancel):
+            raise Cancelled()
+        if not os.path.isfile(temporary) or os.path.getsize(temporary) == 0:
+            raise ConvertError("aucun fichier produit (ffmpeg n'a rien écrit)")
+        mask = os.umask(0)
+        os.umask(mask)
+        os.chmod(temporary, 0o666 & ~mask)
+        os.replace(temporary, dest)
+        temporary = None
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
 
-    if not os.path.isfile(dest):
-        raise ConvertError("aucun fichier produit (ffmpeg n'a rien écrit)")
     size = os.path.getsize(dest)
     if progress:
         progress(1.0, "terminé")
@@ -190,11 +237,11 @@ def convert(source, dest, format_key, options=None, progress=None):
         "size": size,
         "duration": info.duration,
         "elapsed": time.time() - started,
-        "warnings": list(info.warnings),
+        "warnings": list(info.warnings) + list(project_warnings),
     }
 
 
-def _convert_project(source, dest, fmt, options, progress):
+def _convert_project(source, dest, fmt, options, progress, cancel=None):
     try:
         project = Project(source)
     except Aup4Error as error:
@@ -204,20 +251,26 @@ def _convert_project(source, dest, fmt, options, progress):
             progress(0.02, "mixage du projet…")
         samples, rate = project.render(
             progress=lambda f, m: _report(progress, 0.02 + f * 0.55, m),
-            mono=bool(options.get("mono")))
+            mono=bool(options.get("mono")), cancel=cancel)
         peak = float(abs(samples).max()) if samples.size else 0.0
         if peak <= 0.0:
             raise ConvertError("le projet ne contient aucun son audible")
-        if peak > 1.0 and fmt.family != "lossless" and not (
-                fmt.family == "pcm" and str(options.get("depth")) == "32f"):
-            _report(progress, 0.6,
-                    "crête à %.2f : écrêtage à l'encodage" % peak)
+        preserves_float = (fmt.family == "pcm"
+                           and str(options.get("depth")) == "32f")
+        if peak > 1.0 and not preserves_float:
+            message = ("crête à %.2f : écrêtage à l'encodage" % peak)
+            _report(progress, 0.6, message)
+            _add_project_warning(project, message)
         try:
             formats.encode_samples(
                 dest, samples, rate, fmt.key, options,
-                on_progress=lambda f, m: _report(progress, 0.6 + f * 0.4, m))
+                on_progress=lambda f, m: _report(progress, 0.6 + f * 0.4, m),
+                cancel=cancel)
         except formats.FormatError as error:
             raise ConvertError(str(error)) from error
+        return list(project.warnings)
+    except Aup4Error as error:
+        raise ConvertError(str(error)) from error
     finally:
         project.close()
 

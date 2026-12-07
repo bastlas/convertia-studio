@@ -49,7 +49,9 @@ paquets manquent, il détecte la distribution et propose de les installer avec
 
 - `./ConvertiaStudio.sh --check` : diagnostic seul, sans installation ;
 - `CONVERTIA_NO_INSTALL=1 ./ConvertiaStudio.sh` : ne rien installer ;
-- si la distribution est trop ancienne (glibc), un message l'indique.
+- si la distribution est trop ancienne (glibc), un message l'indique ;
+- une session **Wayland pure** est détectée (plateforme Qt adaptée), tout
+  comme l'absence de session graphique ou un dossier monté `noexec`.
 
 L'exécutable `ConvertiaStudio` peut aussi être lancé directement lorsque les
 dépendances sont déjà présentes.
@@ -166,7 +168,8 @@ glisser-déposer d'un dossier sur la fenêtre) ouvre le traitement par lot :
 3. le dossier de sortie est libre (par défaut `<dossier>/converti`), et
    l'arborescence est conservée ;
 4. la conversion s'enchaîne fichier par fichier avec la progression, le
-   journal, l'annulation et un bilan (convertis / échecs).
+   journal, l'annulation (y compris le fichier en cours) et un bilan
+   (convertis / échecs).
 
 Les fichiers source ne sont jamais écrasés : en cas de nom déjà pris, un
 suffixe `-2`, `-3`… est ajouté. Les extensions inconnues sont ignorées et
@@ -254,7 +257,9 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - GIF et WebP animés : seule la première image est convertie ;
 - images de plus de 8 bits par canal ramenées à 8 bits ;
 - HEIC/HEIF en entrée comme en sortie ; les RAW en entrée seulement (le format
-  de sortie est choisi parmi les formats classiques).
+  de sortie est choisi parmi les formats classiques) ;
+- limites mémoire : source jusqu'à 200 Mpx, image produite jusqu'à 120 Mpx
+  (une erreur explicite est affichée au-delà).
 
 ## Traitement des vidéos
 
@@ -269,7 +274,11 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - audio AAC (MP4/MKV) ou Opus (WebM), copie de la piste source sans réencodage
   quand le conteneur l'accepte, ou suppression ;
 - extraction de l'image courante en PNG ;
-- estimation du poids final (indicative) comparée à la source.
+- estimation du poids final (indicative) comparée à la source ;
+- **annulation** à tout moment (bouton ou fermeture de la fenêtre) : le
+  processus ffmpeg est arrêté et aucun fichier partiel n'est conservé ;
+- résolution limitée à 8K ; une vidéo sans durée connue désactive la découpe
+  et l'estimation, avec une progression indéterminée.
 
 Limites actuelles : une seule piste vidéo et une seule piste audio (la
 première), pas de sous-titres ni de chapitres ajoutés, pas de conversion HDR →

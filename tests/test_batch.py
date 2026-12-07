@@ -141,6 +141,20 @@ class TestBatchPlan(unittest.TestCase):
                            for entry in entries)
             self.assertEqual(names, ["photo-2.webp", "photo.webp"])
 
+    def test_entree_annulee(self):
+        from convertia_studio.cancellation import Cancelled, CancelToken
+
+        entries = batch.build_entries(
+            self.scan_flat, ["image"], {"image": "webp"}, self.root,
+            self.output, recursive=False)
+        token = CancelToken()
+        token.cancel()
+        with self.assertRaises(Cancelled):
+            batch.convert_entry(entry=entries[0],
+                                settings=image_engine.ImageSettings(),
+                                cancel=token)
+        self.assertFalse(os.path.exists(entries[0].destination))
+
     def test_format_extension(self):
         self.assertEqual(batch.format_extension("image", "webp"), ".webp")
         self.assertEqual(batch.format_extension("video", "webm"), ".webm")

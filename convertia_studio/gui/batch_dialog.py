@@ -367,7 +367,7 @@ class BatchDialog(QDialog):
         self.console.error("%s : %s" % (os.path.basename(entry.source),
                                         message))
 
-    def _on_all_done(self, converted, failed, remaining):
+    def _on_all_done(self, converted, failed, remaining, cancelled):
         self._busy = False
         self.progress.set_value(1.0 if not remaining else
                                 (converted + failed)
@@ -378,12 +378,23 @@ class BatchDialog(QDialog):
         if remaining:
             parts.append("%d non traité%s" % (remaining,
                                               "s" if remaining > 1 else ""))
-        self.status.setText("Terminé — " + " · ".join(parts))
-        self.console.accent("Lot terminé — " + " · ".join(parts))
+        state = "Annulé" if cancelled else "Terminé"
+        self.status.setText("%s — %s" % (state, " · ".join(parts)))
+        if cancelled:
+            self.console.warn("Lot annulé — " + " · ".join(parts))
+        else:
+            self.console.accent("Lot terminé — " + " · ".join(parts))
         self._cancel.setVisible(False)
         self._set_controls(True)
         self._convert.setText("Convertir à nouveau")
         self._convert.setEnabled(self._total_selected() > 0)
+
+    def shutdown(self):
+        """Annule le fichier en cours et attend la fin du worker."""
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+            self._worker.wait()
+        self._busy = False
 
     def _set_controls(self, enabled):
         for widget in (self._recursive, self._output_edit,
@@ -401,7 +412,7 @@ class BatchDialog(QDialog):
         if self._worker is not None and self._busy:
             self._worker.cancel()
             self._cancel.setEnabled(False)
-            self.status.setText("Annulation demandée…")
+            self.status.setText("Annulation…")
 
     def reject(self):
         if self._busy:

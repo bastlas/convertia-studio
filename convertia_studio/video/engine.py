@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 
 from .. import ffmpeg_tools
+from ..cancellation import Cancelled, is_cancelled
 from ..image.engine import human_size
 from ..paths import same_path
 from . import formats
@@ -90,7 +92,14 @@ class VideoSettings:
     def duration(self, source_duration):
         """Durée produite, en secondes (coupe et vitesse comprises)."""
         start = max(0.0, float(self.start or 0.0))
-        end = source_duration if self.end is None else float(self.end)
+        if self.end is not None:
+            end = float(self.end)
+        elif source_duration:
+            end = float(source_duration)
+        else:
+            # Durée source inconnue et pas de fin imposée : on ne peut pas
+            # l'estimer ; l'encodage se fera jusqu'à la fin du fichier.
+            return 0.0
         if source_duration:
             end = min(end, source_duration)
         length = max(0.0, end - start)
@@ -420,7 +429,9 @@ def build_command(info, dest, format_key, settings):
         command += ["-ss", "%.3f" % start]
     command += ["-i", info.path]
     produced = settings.duration(info.duration)
-    if settings.end is not None or start:
+    # Sans durée source connue et sans fin imposée, on ne peut pas borner la
+    # sortie avec -t : ffmpeg ira jusqu'à la fin du fichier.
+    if settings.end is not None:
         command += ["-t", "%.3f" % max(0.05, produced)]
 
     command += ["-map", "0:v:0"]
@@ -524,7 +535,7 @@ def grab_frame(path, seconds, dest):
     return dest
 
 
-def convert(source, dest, format_key, settings, progress=None):
+def convert(source, dest, format_key, settings, progress=None, cancel=None):
     """Encode la vidéo et retourne un compte rendu."""
     source = os.fspath(source)
     dest = os.fspath(dest)
@@ -532,6 +543,8 @@ def convert(source, dest, format_key, settings, progress=None):
         raise VideoError("fichier introuvable : %s" % source)
     if same_path(source, dest):
         raise VideoError("le fichier de sortie ne peut pas être la source")
+    if is_cancelled(cancel):
+        raise Cancelled()
     directory = os.path.dirname(os.path.abspath(dest))
     if directory and not os.path.isdir(directory):
         raise VideoError("dossier de sortie introuvable : %s" % directory)
@@ -541,38 +554,37 @@ def convert(source, dest, format_key, settings, progress=None):
     info = describe(source)
     produced = settings.duration(info.duration)
     width, height = target_size(info, settings)
-    command = build_command(info, dest, format_key, settings)
+    if width * height > formats.MAX_VIDEO_PIXELS:
+        raise VideoError("résolution de sortie trop grande : %d × %d px "
+                         "(limite %d × %d)." % (
+                             width, height, 7680, 4320))
+
+    handle, temporary = tempfile.mkstemp(
+        dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)
+    os.close(handle)
     started = time.time()
     _report(progress, 0.05, "encodage %s…" % fmt.label)
-
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               **ffmpeg_tools.hidden_window_kwargs())
-    total = max(0.1, produced)
-    speed_label = ""
-    for raw in process.stdout:
-        line = raw.decode("utf-8", "replace").strip()
-        if line.startswith("speed="):
-            value = line.split("=", 1)[1].strip()
-            if value and value != "N/A":
-                speed_label = " · ×%s" % value.rstrip("x")
-        elif line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-            try:
-                done = int(line.split("=", 1)[1]) / 1_000_000.0
-            except ValueError:
-                continue
-            if done >= 0:
-                _report(progress, min(0.97, 0.05 + 0.92 * done / total),
-                        "encodage %s%s" % (fmt.label, speed_label))
-    process.stdout.close()
-    errors = process.stderr.read().decode("utf-8", "replace").strip()
-    process.stderr.close()
-    code = process.wait()
-    if code != 0:
-        tail = "\n".join(errors.splitlines()[-6:]) or "(sans message)"
-        raise VideoError("ffmpeg a échoué (code %d) :\n%s" % (code, tail))
-    if not os.path.isfile(dest) or os.path.getsize(dest) == 0:
-        raise VideoError("aucun fichier produit (ffmpeg n'a rien écrit)")
+    try:
+        command = build_command(info, temporary, format_key, settings)
+        ffmpeg_tools.run_ffmpeg(
+            command, label="encodage %s" % fmt.label, duration=produced,
+            on_progress=lambda fraction, message: _report(
+                progress, 0.05 + 0.92 * fraction, message),
+            cancel=cancel)
+        if is_cancelled(cancel):
+            raise Cancelled()
+        if not os.path.isfile(temporary) or os.path.getsize(temporary) == 0:
+            raise VideoError("aucun fichier produit (ffmpeg n'a rien écrit)")
+        mask = os.umask(0)
+        os.umask(mask)
+        os.chmod(temporary, 0o666 & ~mask)
+        os.replace(temporary, dest)
+        temporary = None
+    except ffmpeg_tools.FFmpegError as error:
+        raise VideoError(str(error)) from error
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
 
     _report(progress, 1.0, "terminé")
     size = os.path.getsize(dest)
