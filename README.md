@@ -162,27 +162,30 @@ La page montre une vignette à la position choisie, le poids estimé avant /
 après (affiné par un court encodage d'échantillon) et permet d'**extraire
 l'image courante** en PNG.
 
-#### Accélération matérielle H.265
+#### Accélération matérielle H.264 / H.265
 
 Le sélecteur **« Accélération »** propose le processeur, le mode automatique
 et les backends réellement détectés : **AMD VAAPI** (Linux), **AMD AMF**
 (Windows), **NVIDIA NVENC** et **Intel QSV**. La détection ne se contente pas
-de lire `ffmpeg -encoders` : chaque backend est testé par un micro-encodage,
-puis le résultat est mis en cache pour la session.
+de lire `ffmpeg -encoders` : chaque codec (H.264 et H.265) est testé par un
+micro-encodage, puis le résultat est mis en cache pour la session.
 
-L'accélération est réservée pour l'instant au format **MP4 · H.265**. Le
-curseur de qualité est converti en QP/CQ adapté au backend ; le mode
-automatique choisit le backend prioritaire (NVENC, QSV, AMF, VAAPI). Si le
-backend demandé est absent ou si l'encodage matériel échoue, la conversion
-continue avec le processeur et le bilan l'indique. Le bouton **« Benchmark
-CPU/GPU »** encode le même extrait avec chaque backend et compare temps et
-poids.
+L'accélération couvre les sorties **MP4 / MOV / MKV en H.264** et **MP4 en
+H.265** ; WebM/VP9 reste logiciel. Le curseur de qualité est converti en
+QP/CQ adapté au backend, avec un léger décalage pour rapprocher le débit du
+processeur (VAAPI +4 en H.265 et +5 en H.264, autres backends +2) ; le libellé
+affiche « QP n » quand le GPU est actif. Le mode automatique choisit le backend
+prioritaire (NVENC, QSV, AMF, VAAPI). Si le backend demandé est absent ou si
+l'encodage matériel échoue, la conversion continue avec le processeur et le
+bilan l'indique. Le bouton **« Benchmark CPU/GPU »** encode le même extrait
+avec chaque backend et compare temps et poids.
 
 Sous Linux, l'archive embarque un ffmpeg compilé avec VAAPI ; l'accès au
 périphérique `/dev/dri/renderD*` est nécessaire (groupe `render` ou `video`).
 Sous Windows, le ffmpeg gyan fournit AMF, NVENC et QSV selon le pilote
 installé. Ces encodeurs privilégient la vitesse : à qualité perçue comparable,
-leurs fichiers sont souvent plus gros que ceux de x265.
+leurs fichiers peuvent être plus gros que ceux de x264/x265. Le H.265 10 bits
+et l'AV1 matériel ne sont pas encore pris en charge.
 
 ## Traiter un dossier
 
@@ -234,10 +237,11 @@ python3 -m convertia_studio --video clip.mov -f webm --crf 32 \
 # remux rapide sans réencodage (MKV accepte le H.264/AAC source)
 python3 -m convertia_studio --video film.mp4 -f mkv --copy -o film.mkv
 
-# H.265 matériel : liste les backends, compare-les puis encode avec AMD VAAPI
+# matériel : liste les backends, compare-les puis encode avec AMD VAAPI
 python3 -m convertia_studio --list-gpu
 python3 -m convertia_studio --video film.mkv --benchmark --end 3
 python3 -m convertia_studio --video film.mkv -f h265 --gpu vaapi -o film.mp4
+python3 -m convertia_studio --video film.mkv -f mp4 --gpu vaapi -o film-h264.mp4
 
 # analyser une source sans convertir
 python3 -m convertia_studio "mon projet.aup4" --info
@@ -257,7 +261,7 @@ Options vidéo (avec `--video`) : `--crf`, `--video-speed`, `--start`, `--end`,
 `--audio-bitrate`, `--resize`, `--rotate`, `--gpu`, `--list-gpu`,
 `--benchmark`. `--copy` est incompatible avec les transformations et les
 réglages de qualité. `--gpu` accepte `off`, `auto`, `vaapi`, `nvenc`, `qsv`
-ou `amf` (H.265 uniquement).
+ou `amf` (formats H.264/H.265 compatibles).
 Options communes : `-o/--output`, `-f/--format`, `--info`, `--list-formats`,
 `--list-image-formats`, `--list-video-formats`, `-q/--quiet`, `--force`,
 `--version`.
@@ -326,9 +330,9 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
   et l'estimation, avec une progression indéterminée ;
 - copie de flux (remux) sans réencodage quand le codec source est compatible
   avec le conteneur cible, avec découpe alignée sur les images clés ;
-- accélération H.265 matérielle optionnelle (VAAPI/AMF/NVENC/QSV) avec repli
-  processeur automatique et benchmark intégré ; les autres codecs restent
-  logiciels.
+- accélération H.264/H.265 matérielle optionnelle (VAAPI/AMF/NVENC/QSV) avec
+  réglage QP/CQ, repli processeur automatique et benchmark intégré ; les
+  autres codecs (VP9, AV1) restent logiciels.
 
 Limites actuelles : une seule piste vidéo et une seule piste audio (la
 première), pas de sous-titres ni de chapitres ajoutés, pas de conversion HDR →

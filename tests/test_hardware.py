@@ -21,7 +21,7 @@ class TestHardwareDetection(unittest.TestCase):
         with mock.patch.object(hardware, "_binaries",
                                return_value=["/faux/ffmpeg"]), \
                 mock.patch.object(hardware, "_hardware_encoders",
-                                  return_value={"vaapi", "nvenc"}), \
+                                  return_value={"hevc_vaapi", "h264_vaapi", "hevc_nvenc", "h264_nvenc"}), \
                 mock.patch.object(hardware, "_vaapi_devices",
                                   return_value=["/dev/dri/renderD128"]), \
                 mock.patch.object(hardware, "_probe", return_value=True):
@@ -30,12 +30,13 @@ class TestHardwareDetection(unittest.TestCase):
                          ["nvenc", "vaapi"])
         self.assertEqual(found[0].binary, "/faux/ffmpeg")
         self.assertEqual(found[1].device, "/dev/dri/renderD128")
+        self.assertEqual(found[0].codecs, ("hevc", "h264"))
 
     def test_encodeur_liste_mais_inutilisable(self):
         with mock.patch.object(hardware, "_binaries",
                                return_value=["/faux/ffmpeg"]), \
                 mock.patch.object(hardware, "_hardware_encoders",
-                                  return_value={"amf"}), \
+                                  return_value={"hevc_amf", "h264_amf"}), \
                 mock.patch.object(hardware, "_probe", return_value=False):
             self.assertEqual(hardware.detect(), ())
 
@@ -43,7 +44,7 @@ class TestHardwareDetection(unittest.TestCase):
         with mock.patch.object(hardware, "_binaries",
                                return_value=["/faux/ffmpeg"]), \
                 mock.patch.object(hardware, "_hardware_encoders",
-                                  return_value={"qsv", "nvenc"}), \
+                                  return_value={"hevc_qsv", "h264_qsv", "hevc_nvenc", "h264_nvenc"}), \
                 mock.patch.object(hardware, "_probe", return_value=True):
             found = hardware.detect()
         self.assertEqual(found[0].key, "nvenc")

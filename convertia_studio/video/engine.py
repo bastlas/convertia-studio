@@ -364,6 +364,35 @@ def detect_hardware(refresh=False):
     return hardware_mod.detect(refresh=refresh)
 
 
+def hardware_codec(format_key):
+    """Codec matériel d'un format de sortie (``None`` si non éligible)."""
+    if format_key == "h265":
+        return "hevc"
+    if format_key in ("mp4", "mov", "mkv"):
+        return "h264"
+    return None
+
+
+#: Décalage QP empirique pour rapprocher le débit matériel du CRF logiciel.
+#: Les encodeurs matériels compressent souvent un peu moins bien à QP égal.
+QP_OFFSETS = {
+    "vaapi": {"hevc": 4, "h264": 5},
+    "nvenc": {"hevc": 2, "h264": 2},
+    "qsv": {"hevc": 2, "h264": 2},
+    "amf": {"hevc": 2, "h264": 2},
+}
+
+
+def hardware_codec_label(codec):
+    return {"hevc": "H.265", "h264": "H.264"}.get(codec, codec.upper())
+
+
+def hardware_quality(crf, encoder_key, codec):
+    """QP/CQ matériel correspondant au curseur de qualité logiciel."""
+    offset = QP_OFFSETS.get(encoder_key, {}).get(codec, 0)
+    return max(1, min(51, int(crf) + offset))
+
+
 def resolve_hardware(format_key, settings):
     """Choisit le backend matériel demandé.
 
@@ -373,42 +402,45 @@ def resolve_hardware(format_key, settings):
     wanted = (settings.gpu or "off").lower()
     if settings.copy or wanted in ("", "off", "cpu"):
         return None, None
-    if format_key != "h265":
+    codec = hardware_codec(format_key)
+    if codec is None:
         return None, ("accélération matérielle disponible seulement pour "
-                      "H.265 : encodage processeur.")
-    available = detect_hardware()
+                      "H.264 et H.265 : encodage processeur.")
+    available = tuple(encoder for encoder in detect_hardware()
+                      if encoder.supports(codec))
     if wanted == "auto":
         if available:
             return available[0], None
-        return None, ("aucun encodeur H.265 matériel détecté : encodage "
-                      "processeur.")
+        return None, ("aucun encodeur %s matériel détecté : encodage "
+                      "processeur." % hardware_codec_label(codec))
     for encoder in available:
         if encoder.key == wanted:
             return encoder, None
-    return None, ("accélération %s indisponible : encodage processeur."
-                  % hardware_mod.label_for(wanted))
+    return None, ("accélération %s indisponible pour %s : encodage "
+                  "processeur." % (hardware_mod.label_for(wanted),
+                                   hardware_codec_label(codec)))
 
 
-def _hardware_video_args(encoder, settings):
-    """Réglages de qualité et de vitesse d'un encodeur matériel H.265."""
-    quality = max(1, min(51, int(settings.crf)))
+def _hardware_video_args(encoder, settings, codec):
+    """Réglages de qualité et de vitesse d'un encodeur matériel."""
+    quality = hardware_quality(settings.crf, encoder.key, codec)
+    name = encoder.encoder(codec)
     if encoder.key == "vaapi":
-        return ["-c:v", "hevc_vaapi", "-rc_mode", "CQP",
-                "-qp", str(quality)]
+        return ["-c:v", name, "-rc_mode", "CQP", "-qp", str(quality)]
     if encoder.key == "nvenc":
         preset = {"fast": "p3", "balanced": "p5",
                   "quality": "p7"}.get(settings.speed, "p5")
-        return ["-c:v", "hevc_nvenc", "-preset", preset, "-tune", "hq",
+        return ["-c:v", name, "-preset", preset, "-tune", "hq",
                 "-rc", "constqp", "-qp", str(quality)]
     if encoder.key == "qsv":
         preset = {"fast": "fast", "balanced": "medium",
                   "quality": "slow"}.get(settings.speed, "medium")
-        return ["-c:v", "hevc_qsv", "-preset", preset,
+        return ["-c:v", name, "-preset", preset,
                 "-global_quality", str(quality)]
     if encoder.key == "amf":
         preset = {"fast": "speed", "balanced": "balanced",
                   "quality": "quality"}.get(settings.speed, "balanced")
-        return ["-c:v", "hevc_amf", "-rc", "cqp", "-quality", preset,
+        return ["-c:v", name, "-rc", "cqp", "-quality", preset,
                 "-qp_i", str(quality), "-qp_p", str(quality)]
     raise VideoError("encodeur matériel inconnu : %s" % encoder.key)
 
@@ -549,8 +581,10 @@ def build_command(info, dest, format_key, settings,
         command += ["-vf", ",".join(filters)]
 
     if hardware is not None:
-        command += _hardware_video_args(hardware, settings)
-        if fmt.container in ("mp4", "mov"):
+        hardware_codec_key = hardware_codec(format_key)
+        command += _hardware_video_args(hardware, settings,
+                                        hardware_codec_key)
+        if hardware_codec_key == "hevc" and fmt.container in ("mp4", "mov"):
             command += ["-tag:v", "hvc1"]
     else:
         command += ["-c:v", fmt.video_codec]
@@ -711,10 +745,12 @@ def benchmark(info, format_key, settings, seconds=3.0, cancel=None,
     if sample is None:
         sample = replace(base, start=0.0, end=None)
     sample_duration = sample.duration(info.duration) or 0.0
+    codec = hardware_codec(format_key)
     backends = [(None, "Processeur (CPU)")]
-    if include_hardware and format_key == "h265":
+    if include_hardware and codec is not None:
         backends += [(encoder, encoder.label)
-                     for encoder in detect_hardware()]
+                     for encoder in detect_hardware()
+                     if encoder.supports(codec)]
     fmt = formats.get_format(format_key)
     results = []
     for encoder, label in backends:
@@ -746,6 +782,7 @@ def benchmark(info, format_key, settings, seconds=3.0, cancel=None,
                 os.unlink(temporary)
         results.append({"key": key, "label": label, "elapsed": elapsed,
                         "size": size, "duration": sample_duration,
+                        "format": fmt.label, "codec": codec,
                         "error": error})
     return results
 

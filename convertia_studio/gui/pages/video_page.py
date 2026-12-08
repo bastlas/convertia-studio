@@ -554,7 +554,7 @@ class VideoPage(QWidget):
             speed=self.speed_combo.currentData() or "balanced",
             audio_mode=audio_mode, audio_bitrate=audio_bitrate,
             gpu=(self.gpu_combo.currentData() or "off")
-            if self._format_key == "h265" else "off")
+            if engine.hardware_codec(self._format_key) else "off")
         audio_label = self.audio_combo.currentText()
         if not audio_label:
             codec = "Opus" if video_format.audio_codec == "libopus" else "AAC"
@@ -589,7 +589,7 @@ class VideoPage(QWidget):
             audio_mode=audio_mode, audio_bitrate=audio_bitrate,
             copy=self.copy_check.isChecked(),
             gpu=(self.gpu_combo.currentData() or "off")
-            if self._format_key == "h265" else "off")
+            if engine.hardware_codec(self._format_key) else "off")
 
     def _update_size_result(self):
         if not self._info:
@@ -656,8 +656,8 @@ class VideoPage(QWidget):
         self._refresh_audio_combo()
         self._settings_changed()
 
-    def _crf_changed(self, value):
-        self.crf_value.setText("CRF %d" % value)
+    def _crf_changed(self, _value):
+        self._update_quality_label()
         self._settings_changed()
 
     def _copy_possible(self):
@@ -735,7 +735,10 @@ class VideoPage(QWidget):
         if self._gpu_encoders:
             self.gpu_combo.addItem("Automatique (GPU)", "auto")
             for encoder in self._gpu_encoders:
-                self.gpu_combo.addItem(encoder.label, encoder.key)
+                codecs = " / ".join(engine.hardware_codec_label(codec)
+                                    for codec in encoder.codecs)
+                self.gpu_combo.addItem("%s · %s" % (encoder.label, codecs),
+                                       encoder.key)
         else:
             self.gpu_combo.addItem("Aucun GPU H.265 détecté", None)
             self.gpu_combo.model().item(self.gpu_combo.count() - 1).setEnabled(
@@ -743,6 +746,7 @@ class VideoPage(QWidget):
         index = self.gpu_combo.findData(current)
         self.gpu_combo.setCurrentIndex(max(0, index))
         self.gpu_combo.blockSignals(False)
+        self._update_quality_label()
         self._refresh_controls()
         if self._info:
             self._settings_changed()
@@ -759,24 +763,66 @@ class VideoPage(QWidget):
         self.gpu_combo.setToolTip(message)
         self._refresh_controls()
 
+    def _gpu_codec(self):
+        return engine.hardware_codec(self._format_key)
+
+    def _gpu_candidates(self):
+        codec = self._gpu_codec()
+        if not codec:
+            return ()
+        return tuple(encoder for encoder in self._gpu_encoders
+                     if encoder.supports(codec))
+
+    def _selected_gpu(self):
+        data = self.gpu_combo.currentData() or "off"
+        if data == "off":
+            return None
+        candidates = self._gpu_candidates()
+        if data == "auto":
+            return candidates[0] if candidates else None
+        return next((encoder for encoder in candidates
+                     if encoder.key == data), None)
+
+    def _quality_value(self):
+        encoder = self._selected_gpu()
+        codec = self._gpu_codec()
+        if encoder is None or codec is None:
+            return None
+        return engine.hardware_quality(self.crf_slider.value(), encoder.key,
+                                       codec)
+
+    def _update_quality_label(self):
+        quality = self._quality_value()
+        if quality is None:
+            self.crf_value.setText("CRF %d" % self.crf_slider.value())
+            self.crf_value.setToolTip(
+                "Plus le CRF est bas, meilleure est la qualité.")
+        else:
+            self.crf_value.setText("QP %d" % quality)
+            self.crf_value.setToolTip(
+                "Qualité matérielle (QP) : le curseur est ajusté pour se "
+                "rapprocher du débit du processeur.")
+
     def _gpu_changed(self, _index=None):
+        self._update_quality_label()
         self._update_gpu_note()
         self._refresh_controls()
         self._settings_changed()
 
     def _update_gpu_note(self):
         available = (self._info is not None
-                     and self._format_key == "h265"
+                     and self._gpu_codec() is not None
                      and not self.copy_check.isChecked()
-                     and bool(self._gpu_encoders))
-        selected = self.gpu_combo.currentData() or "off"
-        if not available or selected == "off":
+                     and bool(self._gpu_candidates()))
+        encoder = self._selected_gpu()
+        if not available or encoder is None:
             self.gpu_note.setVisible(False)
             return
         self.gpu_note.setVisible(True)
         self.gpu_note.setText(
-            "H.265 matériel : %s. Repli automatique sur le processeur en cas "
-            "d'échec." % self.gpu_combo.currentText())
+            "%s matériel : %s. Repli automatique sur le processeur en cas "
+            "d'échec." % (engine.hardware_codec_label(self._gpu_codec()),
+                          encoder.label))
 
     def _settings_changed(self, *_args):
         if not self._info or self._busy:
@@ -859,8 +905,8 @@ class VideoPage(QWidget):
         self.audio_combo.setEnabled(has_source and not locked
                                     and self._info.has_audio)
         gpu_available = (has_source and not locked and not copy_checked
-                         and self._format_key == "h265"
-                         and bool(self._gpu_encoders))
+                         and self._gpu_codec() is not None
+                         and bool(self._gpu_candidates()))
         self.gpu_combo.setEnabled(gpu_available)
         self.benchmark_button.setEnabled(gpu_available)
         self.benchmark_button.setText(
@@ -926,7 +972,7 @@ class VideoPage(QWidget):
         self.crf_slider.blockSignals(True)
         self.crf_slider.setRange(video_format.crf_min, video_format.crf_max)
         self.crf_slider.blockSignals(False)
-        self.crf_value.setText("CRF %d" % self.crf_slider.value())
+        self._update_quality_label()
         self._update_format_hint()
         if self.copy_check.isChecked() and not self._copy_possible():
             self._loading = True
@@ -1246,7 +1292,7 @@ class VideoPage(QWidget):
     # -- benchmark -------------------------------------------------------
     def _run_benchmark(self):
         if (self._busy or self._benchmarking or not self._info
-                or self._format_key != "h265" or not self._gpu_encoders):
+                or self._gpu_codec() is None or not self._gpu_candidates()):
             return
         self._benchmarking = True
         self.status.setText("Benchmark CPU / GPU…")

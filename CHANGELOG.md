@@ -1,5 +1,23 @@
 # Journal des versions
 
+## 2.6.0 — 8 décembre 2026
+
+Accélération matérielle, phase 2 (lot 4) :
+
+- **H.264 matériel** en plus du H.265 : MP4, MOV et MKV peuvent utiliser
+  VAAPI, NVENC, QSV ou AMF ; WebM/VP9 reste logiciel ;
+- la détection essaie désormais **les deux codecs** par backend et indique
+  ceux qui sont réellement utilisables (`--list-gpu`, sélecteur) ;
+- **calibration de qualité** : le curseur CRF est converti en QP/CQ avec un
+  décalage par backend (VAAPI +4 en H.265 / +5 en H.264, autres +2) pour
+  rapprocher le débit du processeur ; l'interface affiche « QP n » quand le
+  GPU est actif ;
+- le **benchmark** fonctionne aussi en H.264 et affiche le format comparé ;
+- le repli processeur et les avertissements restent actifs pour chaque
+  fichier, y compris en lot ;
+- H.265 10 bits et AV1 matériel restent hors périmètre (le matériel ciblé,
+  Polaris/RX 570, ne les encode pas) ; les sorties restent en 8 bits.
+
 ## 2.5.1 — 8 décembre 2026
 
 - correction de la détection GPU dans l'application Linux compilée :

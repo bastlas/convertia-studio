@@ -31,25 +31,29 @@ _PRIORITIES = {
 }
 
 _LABELS = {
-    "nvenc": "NVIDIA NVENC (H.265)",
-    "qsv": "Intel QSV (H.265)",
-    "amf": "AMD AMF (H.265)",
-    "vaapi": "VAAPI (H.265)",
+    "nvenc": "NVIDIA NVENC",
+    "qsv": "Intel QSV",
+    "amf": "AMD AMF",
+    "vaapi": "VAAPI",
 }
 
 
 @dataclass(frozen=True)
 class HardwareEncoder:
-    """Un backend matériel H.265 validé par un essai réel."""
+    """Un backend matériel validé par un essai réel."""
 
     key: str                 # vaapi / nvenc / qsv / amf
     label: str
     device: str | None = None
     binary: str | None = None
     priority: int = 0
+    codecs: tuple = ("hevc", "h264")
 
     def encoder(self, codec="hevc"):
         return "%s_%s" % (codec, self.key)
+
+    def supports(self, codec):
+        return codec in self.codecs
 
 
 _lock = threading.Lock()
@@ -75,7 +79,7 @@ def _binaries():
 
 
 def _hardware_encoders(binary):
-    """Encodeurs matériels H.265 annoncés par un binaire ffmpeg."""
+    """Encodeurs H.264/H.265 matériels annoncés par un binaire ffmpeg."""
     if binary in _encoder_cache:
         return _encoder_cache[binary]
     names = set()
@@ -86,8 +90,8 @@ def _hardware_encoders(binary):
         for line in (completed.stdout or "").splitlines():
             parts = line.split()
             if len(parts) >= 2 and parts[0].startswith("V"):
-                if parts[1].startswith("hevc_"):
-                    names.add(parts[1].split("_", 1)[1])
+                if parts[1].startswith(("hevc_", "h264_")):
+                    names.add(parts[1])
     except (OSError, subprocess.SubprocessError):
         names = set()
     _encoder_cache[binary] = names
@@ -116,7 +120,7 @@ def _vaapi_label(device):
     return "%s (VAAPI)" % name if name else "VAAPI"
 
 
-def _probe(binary, key, device=None):
+def _probe(binary, key, codec="hevc", device=None):
     """Vérifie qu'un encodeur s'initialise réellement sur cette machine."""
     command = [binary, "-hide_banner", "-loglevel", "error", "-nostdin",
                "-y"]
@@ -127,7 +131,7 @@ def _probe(binary, key, device=None):
         command += ["-vaapi_device", device]
         filters += ",hwupload"
     command += ["-f", "lavfi", "-i", _PROBE_SOURCE, "-an",
-                "-vf", filters, "-c:v", "hevc_%s" % key,
+                "-vf", filters, "-c:v", "%s_%s" % (codec, key),
                 "-f", "null", "-"]
     try:
         completed = subprocess.run(
@@ -149,21 +153,27 @@ def detect(refresh=False):
         for binary in _binaries():
             advertised = _hardware_encoders(binary)
             for key in ("nvenc", "qsv", "amf"):
-                if key in seen or key not in advertised:
+                if key in seen:
                     continue
-                if _probe(binary, key):
+                codecs = tuple(codec for codec in ("hevc", "h264")
+                               if "%s_%s" % (codec, key) in advertised
+                               and _probe(binary, key, codec))
+                if codecs:
                     seen.add(key)
                     found.append(HardwareEncoder(
                         key=key, label=_LABELS[key], binary=binary,
-                        priority=_PRIORITIES[key]))
-            if "vaapi" not in seen and "vaapi" in advertised:
+                        priority=_PRIORITIES[key], codecs=codecs))
+            if "vaapi" not in seen:
                 for device in _vaapi_devices():
-                    if _probe(binary, "vaapi", device):
+                    codecs = tuple(codec for codec in ("hevc", "h264")
+                                   if "%s_vaapi" % codec in advertised
+                                   and _probe(binary, "vaapi", codec, device))
+                    if codecs:
                         seen.add("vaapi")
                         found.append(HardwareEncoder(
                             key="vaapi", label=_vaapi_label(device),
                             device=device, binary=binary,
-                            priority=_PRIORITIES["vaapi"]))
+                            priority=_PRIORITIES["vaapi"], codecs=codecs))
                         break
         found.sort(key=lambda encoder: encoder.priority, reverse=True)
         _cache = tuple(found)

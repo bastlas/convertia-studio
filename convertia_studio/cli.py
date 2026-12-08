@@ -119,11 +119,12 @@ def build_parser():
                         help="liste les formats vidéo de sortie disponibles")
     parser.add_argument("--gpu", default="off",
                         choices=("off", "auto", "vaapi", "nvenc", "qsv", "amf"),
-                        help="accélération H.265 matérielle (auto ou backend)")
+                        help="accélération H.264/H.265 matérielle (auto ou "
+                             "backend)")
     parser.add_argument("--list-gpu", action="store_true",
-                        help="liste les encodeurs H.265 matériels détectés")
+                        help="liste les encodeurs matériels détectés")
     parser.add_argument("--benchmark", action="store_true",
-                        help="compare le processeur et les encodeurs H.265 "
+                        help="compare le processeur et les encodeurs "
                              "matériels sur un court extrait")
     parser.add_argument("-q", "--quiet", action="store_true",
                         help="n'affiche pas la progression")
@@ -512,10 +513,12 @@ def _print_gpu():
         print("Aucun encodeur H.265 matériel utilisable.")
         print("Le processeur reste disponible pour toutes les conversions.")
         return
-    print("Encodeurs H.265 matériels détectés :")
+    print("Encodeurs matériels détectés :")
     for encoder in encoders:
+        codecs = " / ".join(video_engine.hardware_codec_label(codec)
+                            for codec in encoder.codecs)
         detail = " · %s" % encoder.device if encoder.device else ""
-        print("  %-22s%s" % (encoder.label, detail))
+        print("  %-22s %-12s%s" % (encoder.label, codecs, detail))
     print("Backend automatique : %s" % encoders[0].label)
 
 
@@ -524,6 +527,9 @@ def _print_benchmark(results):
         print("Aucun résultat de benchmark.")
         return
     cpu = next((item for item in results if item["key"] == "cpu"), None)
+    duration = results[0]["duration"]
+    print("Benchmark %s · extrait %.1f s"
+          % (results[0].get("format", "vidéo"), duration))
     print("%-24s %9s %11s %10s" % ("ENCODEUR", "TEMPS", "POIDS", "VS CPU"))
     for item in results:
         if item["error"]:
@@ -539,10 +545,7 @@ def _print_benchmark(results):
             comparison = "référence"
         print("%-24s %8.2f s %11s %10s"
               % (item["label"], item["elapsed"], weight, comparison))
-    duration = results[0]["duration"]
-    if duration:
-        print("Échantillon : %.1f s · le poids du GPU peut être plus élevé à "
-              "qualité comparable." % duration)
+    print("Le poids du GPU peut être plus élevé à qualité comparable.")
 
 
 def _print_video_formats():

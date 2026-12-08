@@ -21,7 +21,9 @@ class BenchmarkDialog(QDialog):
         layout.setContentsMargins(22, 18, 22, 16)
         layout.setSpacing(10)
 
-        title = QLabel("Benchmark H.265")
+        title = QLabel("Benchmark %s"
+                       % (results[0].get("format", "vidéo")
+                          if results else "vidéo"))
         title.setObjectName("H2")
         layout.addWidget(title)
         duration = results[0].get("duration") if results else 0

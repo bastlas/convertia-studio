@@ -306,16 +306,36 @@ class VideoTestCase(unittest.TestCase):
         self.assertIn("format=nv12,hwupload", joined)
         self.assertIn("-c:v hevc_vaapi", joined)
         self.assertIn("-rc_mode CQP", joined)
-        self.assertIn("-qp 26", joined)
+        self.assertIn("-qp 30", joined)
         self.assertNotIn("libx265", joined)
         self.assertNotIn("-pix_fmt", joined)
         self.assertIn("-tag:v hvc1", joined)
 
+    def test_commande_h264_materielle(self):
+        info = engine.describe(self.sample)
+        encoder = hardware.HardwareEncoder(
+            key="vaapi", label="AMD (VAAPI)", device="/dev/dri/renderD128")
+        settings = engine.VideoSettings(crf=23, gpu="vaapi")
+        command = engine.build_command(info, self.path("gpu.mp4"), "mp4",
+                                       settings, hardware=encoder)
+        joined = " ".join(command)
+        self.assertIn("-c:v h264_vaapi", joined)
+        self.assertIn("-rc_mode CQP", joined)
+        self.assertIn("-qp 28", joined)
+        self.assertNotIn("-tag:v hvc1", joined)
+        self.assertIn("format=nv12,hwupload", joined)
+
+    def test_qualite_materielle(self):
+        self.assertEqual(engine.hardware_quality(26, "vaapi", "hevc"), 30)
+        self.assertEqual(engine.hardware_quality(23, "vaapi", "h264"), 28)
+        self.assertEqual(engine.hardware_quality(26, "nvenc", "hevc"), 28)
+        self.assertEqual(engine.hardware_quality(50, "vaapi", "hevc"), 51)
+
     def test_commande_nvenc_qsv_amf(self):
         info = engine.describe(self.sample)
         expectations = {
-            "nvenc": ("hevc_nvenc", "-rc constqp"),
-            "qsv": ("hevc_qsv", "-global_quality 26"),
+            "nvenc": ("hevc_nvenc", "-rc constqp -qp 28"),
+            "qsv": ("hevc_qsv", "-global_quality 28"),
             "amf": ("hevc_amf", "-rc cqp"),
         }
         for key, (encoder_name, option) in expectations.items():
@@ -332,19 +352,23 @@ class VideoTestCase(unittest.TestCase):
         settings = engine.VideoSettings(gpu="off")
         self.assertEqual(engine.resolve_hardware("h265", settings),
                          (None, None))
-        settings = engine.VideoSettings(gpu="auto")
-        self.assertEqual(engine.resolve_hardware("mp4", settings)[0], None)
-        self.assertIn("H.265", engine.resolve_hardware("mp4", settings)[1])
+        encoder, warning = engine.resolve_hardware(
+            "webm", engine.VideoSettings(gpu="auto"))
+        self.assertIsNone(encoder)
+        self.assertIn("H.264 et H.265", warning)
         with mock.patch.object(engine, "detect_hardware", return_value=()):
             encoder, warning = engine.resolve_hardware(
                 "h265", engine.VideoSettings(gpu="auto"))
-        self.assertIsNone(encoder)
-        self.assertIn("aucun encodeur", warning.lower())
-        with mock.patch.object(engine, "detect_hardware", return_value=()):
+            self.assertIsNone(encoder)
+            self.assertIn("H.265", warning)
+            encoder, warning = engine.resolve_hardware(
+                "mp4", engine.VideoSettings(gpu="auto"))
+            self.assertIsNone(encoder)
+            self.assertIn("H.264", warning)
             encoder, warning = engine.resolve_hardware(
                 "h265", engine.VideoSettings(gpu="vaapi"))
-        self.assertIsNone(encoder)
-        self.assertIn("indisponible", warning)
+            self.assertIsNone(encoder)
+            self.assertIn("indisponible", warning)
 
     def test_repli_sur_le_processeur(self):
         encoder = hardware.HardwareEncoder(key="vaapi", label="AMD (VAAPI)",
