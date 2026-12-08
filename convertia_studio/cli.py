@@ -126,7 +126,27 @@ def build_parser():
     return parser
 
 
+def _configure_output():
+    """Évite les erreurs d'encodage de la console (Windows cp1252).
+
+    Les écarts de poids utilisent « − » et « ≈ », absents de cp1252.  Sur un
+    terminal on garde l'encodage local en remplaçant seulement les caractères
+    impossibles ; sur une sortie redirigée (pipe, fichier) on passe en UTF-8.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 def main(argv=None):
+    _configure_output()
     parser = build_parser()
     args = parser.parse_args(argv)
 

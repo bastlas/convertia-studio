@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 2.4.1 — 8 décembre 2026
+
+- correction de l'affichage de la ligne « OK : … » sous Windows lorsque la
+  sortie est redirigée : le signe `−` (et `≈`) n'existe pas en cp1252. La sortie
+  est désormais en UTF-8 pour les pipes/fichiers, et les caractères non
+  représentables sont remplacés sur un terminal.
+
 ## 2.4.0 — 8 décembre 2026
 
 Performance et confort (lot 2) :

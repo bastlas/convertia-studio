@@ -264,6 +264,23 @@ class VideoTestCase(unittest.TestCase):
         engine.convert(self.sample, destination, "mp4", settings)
         self.assertFalse(engine.describe(destination).has_audio)
 
+    def test_sortie_console_encodage(self):
+        class FakeStream(io.StringIO):
+            encoding = "cp1252"
+
+            def isatty(self):
+                return False
+
+            def reconfigure(self, **kwargs):
+                self.options = kwargs
+
+        stream = FakeStream()
+        with contextlib.redirect_stdout(stream), \
+                contextlib.redirect_stderr(io.StringIO()):
+            cli._configure_output()
+        self.assertEqual(stream.options["encoding"], "utf-8")
+        self.assertEqual(stream.options["errors"], "replace")
+
     def test_cli_copie(self):
         destination = self.path("cli-copie.mkv")
         code = cli.main(["--video", self.sample, "--copy", "-f", "mkv",
