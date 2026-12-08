@@ -13,7 +13,7 @@ from .. import ffmpeg_tools
 from ..cancellation import Cancelled, is_cancelled
 from ..image.engine import human_size
 from ..paths import same_path
-from . import formats
+from . import formats, hardware as hardware_mod
 
 SPEED_PRESETS = {
     # clé -> (libellé, preset x264/x265, cpu-used VP9)
@@ -89,6 +89,7 @@ class VideoSettings:
     audio_mode: str = "auto"         # auto / copy / none
     audio_bitrate: str | None = None
     copy: bool = False               # remux sans réencodage
+    gpu: str = "off"                 # off / auto / vaapi / nvenc / qsv / amf
 
     def duration(self, source_duration):
         """Durée produite, en secondes (coupe et vitesse comprises)."""
@@ -358,6 +359,60 @@ def format_supported(key):
     return formats.get_format(key).video_codec in known_encoders()
 
 
+def detect_hardware(refresh=False):
+    """Encodeurs H.265 matériels réellement utilisables."""
+    return hardware_mod.detect(refresh=refresh)
+
+
+def resolve_hardware(format_key, settings):
+    """Choisit le backend matériel demandé.
+
+    Retourne ``(backend, avertissement)``.  Un backend absent ne bloque pas la
+    conversion : l'encodage processeur prend le relais avec un avertissement.
+    """
+    wanted = (settings.gpu or "off").lower()
+    if settings.copy or wanted in ("", "off", "cpu"):
+        return None, None
+    if format_key != "h265":
+        return None, ("accélération matérielle disponible seulement pour "
+                      "H.265 : encodage processeur.")
+    available = detect_hardware()
+    if wanted == "auto":
+        if available:
+            return available[0], None
+        return None, ("aucun encodeur H.265 matériel détecté : encodage "
+                      "processeur.")
+    for encoder in available:
+        if encoder.key == wanted:
+            return encoder, None
+    return None, ("accélération %s indisponible : encodage processeur."
+                  % hardware_mod.label_for(wanted))
+
+
+def _hardware_video_args(encoder, settings):
+    """Réglages de qualité et de vitesse d'un encodeur matériel H.265."""
+    quality = max(1, min(51, int(settings.crf)))
+    if encoder.key == "vaapi":
+        return ["-c:v", "hevc_vaapi", "-rc_mode", "CQP",
+                "-qp", str(quality)]
+    if encoder.key == "nvenc":
+        preset = {"fast": "p3", "balanced": "p5",
+                  "quality": "p7"}.get(settings.speed, "p5")
+        return ["-c:v", "hevc_nvenc", "-preset", preset, "-tune", "hq",
+                "-rc", "constqp", "-qp", str(quality)]
+    if encoder.key == "qsv":
+        preset = {"fast": "fast", "balanced": "medium",
+                  "quality": "slow"}.get(settings.speed, "medium")
+        return ["-c:v", "hevc_qsv", "-preset", preset,
+                "-global_quality", str(quality)]
+    if encoder.key == "amf":
+        preset = {"fast": "speed", "balanced": "balanced",
+                  "quality": "quality"}.get(settings.speed, "balanced")
+        return ["-c:v", "hevc_amf", "-rc", "cqp", "-quality", preset,
+                "-qp_i", str(quality), "-qp_p", str(quality)]
+    raise VideoError("encodeur matériel inconnu : %s" % encoder.key)
+
+
 def audio_copy_supported(info, fmt):
     """Vrai si la piste audio source peut être copiée dans ce conteneur."""
     if not info.has_audio or not info.audio_codec:
@@ -444,11 +499,25 @@ def _tempo_chain(factor):
     return ",".join(parts)
 
 
-def build_command(info, dest, format_key, settings):
-    """Commande ffmpeg complète (utile aux tests et au journal)."""
+_RESOLVE_HARDWARE = object()
+
+
+def build_command(info, dest, format_key, settings,
+                  hardware=_RESOLVE_HARDWARE):
+    """Commande ffmpeg complète (utile aux tests et au journal).
+
+    ``hardware`` peut être un :class:`hardware.HardwareEncoder` explicite, ou
+    ``None`` pour forcer le processeur ; par défaut il est résolu depuis les
+    réglages.
+    """
     fmt = formats.get_format(format_key)
-    binary = ffmpeg_tools.require_ffmpeg()
+    if hardware is _RESOLVE_HARDWARE:
+        hardware, _warning = resolve_hardware(format_key, settings)
+    binary = (hardware.binary if hardware is not None and hardware.binary
+              else ffmpeg_tools.require_ffmpeg())
     command = [binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+    if hardware is not None and hardware.key == "vaapi":
+        command += ["-vaapi_device", hardware.device]
     start = max(0.0, float(settings.start or 0.0))
     if start:
         command += ["-ss", "%.3f" % start]
@@ -472,23 +541,32 @@ def build_command(info, dest, format_key, settings):
                     dest]
         return command
     filters = _video_filters(info, settings)
+    if hardware is not None:
+        filters.append("format=nv12")
+        if hardware.key == "vaapi":
+            filters.append("hwupload")
     if filters:
         command += ["-vf", ",".join(filters)]
-    command += ["-c:v", fmt.video_codec]
 
-    if fmt.video_codec == "libvpx-vp9":
-        _, _, cpu_used = SPEED_PRESETS.get(settings.speed,
-                                          SPEED_PRESETS["balanced"])
-        command += ["-b:v", "0", "-crf", str(settings.crf),
-                    "-deadline", "good", "-cpu-used", str(cpu_used),
-                    "-row-mt", "1"]
-    else:
-        _, preset, _ = SPEED_PRESETS.get(settings.speed,
-                                         SPEED_PRESETS["balanced"])
-        command += ["-preset", preset, "-crf", str(settings.crf),
-                    "-pix_fmt", "yuv420p"]
-        if fmt.video_codec == "libx265":
+    if hardware is not None:
+        command += _hardware_video_args(hardware, settings)
+        if fmt.container in ("mp4", "mov"):
             command += ["-tag:v", "hvc1"]
+    else:
+        command += ["-c:v", fmt.video_codec]
+        if fmt.video_codec == "libvpx-vp9":
+            _, _, cpu_used = SPEED_PRESETS.get(settings.speed,
+                                              SPEED_PRESETS["balanced"])
+            command += ["-b:v", "0", "-crf", str(settings.crf),
+                        "-deadline", "good", "-cpu-used", str(cpu_used),
+                        "-row-mt", "1"]
+        else:
+            _, preset, _ = SPEED_PRESETS.get(settings.speed,
+                                             SPEED_PRESETS["balanced"])
+            command += ["-preset", preset, "-crf", str(settings.crf),
+                        "-pix_fmt", "yuv420p"]
+            if fmt.video_codec == "libx265":
+                command += ["-tag:v", "hvc1"]
 
     if settings.audio_mode == "none" or not info.has_audio:
         command += ["-an"]
@@ -547,6 +625,28 @@ def estimate_size(info, format_key, settings):
     return int((video_bps + audio_bps) * duration / 8.0)
 
 
+def _sample_settings(info, settings, seconds):
+    """Extrait un court passage représentatif, ou ``None`` sans durée."""
+    if not info.duration:
+        return None
+    start = max(0.0, float(settings.start or 0.0))
+    end = float(settings.end) if settings.end is not None else float(
+        info.duration)
+    end = min(end, float(info.duration))
+    full_range = max(0.0, end - start)
+    if full_range <= 0.05:
+        return None
+    clip = min(max(1.0, float(seconds)), full_range)
+    if full_range <= clip * 2.5:
+        clip = full_range
+        sample_start = start
+    else:
+        # Éviter le tout début (générique, fondu) qui fausse l'extrapolation.
+        sample_start = start + min((full_range - clip) * 0.1,
+                                   full_range - clip)
+    return replace(settings, start=sample_start, end=sample_start + clip)
+
+
 def estimate_sample(info, format_key, settings, seconds=1.5, cancel=None):
     """Estimation par encodage d'un court échantillon (octets).
 
@@ -559,34 +659,32 @@ def estimate_sample(info, format_key, settings, seconds=1.5, cancel=None):
         return estimate_size(info, format_key, settings)
     if is_cancelled(cancel):
         raise Cancelled()
-    start = max(0.0, float(settings.start or 0.0))
-    end = float(settings.end) if settings.end is not None else float(
-        info.duration)
-    end = min(end, float(info.duration))
-    full_range = max(0.0, end - start)
-    if full_range <= 0.05:
+    sample = _sample_settings(info, settings, seconds)
+    if sample is None:
         return estimate_size(info, format_key, settings)
-    clip = min(max(1.0, float(seconds)), full_range)
-    if full_range <= clip * 2.5:
-        clip = full_range
-        sample_start = start
-    else:
-        # Éviter le tout début (générique, fondu) qui fausse l'extrapolation.
-        sample_start = start + min((full_range - clip) * 0.1,
-                                   full_range - clip)
-    sample = replace(settings, start=sample_start, end=sample_start + clip)
     sample_duration = sample.duration(info.duration)
     if not sample_duration:
         return estimate_size(info, format_key, settings)
 
+    hardware, _warning = resolve_hardware(format_key, sample)
     fmt = formats.get_format(format_key)
     handle, temporary = tempfile.mkstemp(prefix=".convertia-estimation-",
                                          suffix=fmt.extension)
     os.close(handle)
     try:
-        command = build_command(info, temporary, format_key, sample)
-        ffmpeg_tools.run_ffmpeg(command, label="estimation", duration=None,
-                                cancel=cancel)
+        try:
+            command = build_command(info, temporary, format_key, sample,
+                                    hardware=hardware)
+            ffmpeg_tools.run_ffmpeg(command, label="estimation",
+                                    duration=None, cancel=cancel)
+        except ffmpeg_tools.FFmpegError:
+            if hardware is None:
+                return estimate_size(info, format_key, settings)
+            # Le backend peut échouer sur ce passage : on mesure le repli CPU.
+            command = build_command(info, temporary, format_key, sample,
+                                    hardware=None)
+            ffmpeg_tools.run_ffmpeg(command, label="estimation",
+                                    duration=None, cancel=cancel)
         sample_size = os.path.getsize(temporary)
     except ffmpeg_tools.FFmpegError:
         return estimate_size(info, format_key, settings)
@@ -599,6 +697,57 @@ def estimate_sample(info, format_key, settings, seconds=1.5, cancel=None):
     if not produced:
         return estimate_size(info, format_key, settings)
     return max(0, int(sample_size * produced / sample_duration))
+
+
+def benchmark(info, format_key, settings, seconds=3.0, cancel=None,
+              include_hardware=True, on_step=None):
+    """Compare le processeur et les encodeurs H.265 matériels.
+
+    Chaque essai encode le même court passage et retourne le temps, le poids
+    et une éventuelle erreur.  Le CPU sert toujours de référence.
+    """
+    base = replace(settings, copy=False, gpu="off")
+    sample = _sample_settings(info, base, seconds)
+    if sample is None:
+        sample = replace(base, start=0.0, end=None)
+    sample_duration = sample.duration(info.duration) or 0.0
+    backends = [(None, "Processeur (CPU)")]
+    if include_hardware and format_key == "h265":
+        backends += [(encoder, encoder.label)
+                     for encoder in detect_hardware()]
+    fmt = formats.get_format(format_key)
+    results = []
+    for encoder, label in backends:
+        if is_cancelled(cancel):
+            raise Cancelled()
+        if on_step is not None:
+            on_step("Benchmark %s…" % label)
+        key = encoder.key if encoder is not None else "cpu"
+        handle, temporary = tempfile.mkstemp(
+            prefix=".convertia-benchmark-", suffix=fmt.extension)
+        os.close(handle)
+        started = time.perf_counter()
+        error = None
+        size = 0
+        try:
+            trial = replace(sample, gpu=key if encoder is not None else "off")
+            command = build_command(info, temporary, format_key, trial,
+                                    hardware=encoder)
+            ffmpeg_tools.run_ffmpeg(command, label="benchmark",
+                                    duration=None, cancel=cancel)
+            size = os.path.getsize(temporary)
+        except Cancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - affiché dans le bilan
+            error = str(exc)
+        finally:
+            elapsed = time.perf_counter() - started
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        results.append({"key": key, "label": label, "elapsed": elapsed,
+                        "size": size, "duration": sample_duration,
+                        "error": error})
+    return results
 
 
 def thumbnail(path, seconds=0.0, max_side=960):
@@ -661,6 +810,11 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
             "l'audio demandé n'est pas compatible avec %s. Choisissez un "
             "autre format ou décochez « Copie rapide »."
             % (info.video_codec, formats.get_format(format_key).label))
+    hardware, hardware_warning = resolve_hardware(format_key, settings)
+    warnings = list(info.warnings)
+    fallback = bool(hardware_warning)
+    if hardware_warning:
+        warnings.append(hardware_warning)
     produced = settings.duration(info.duration)
     width, height = target_size(info, settings)
     if width * height > formats.MAX_VIDEO_PIXELS:
@@ -672,14 +826,32 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
         dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)
     os.close(handle)
     started = time.time()
-    _report(progress, 0.05, "encodage %s…" % fmt.label)
-    try:
-        command = build_command(info, temporary, format_key, settings)
+
+    def encode(current_hardware):
+        label = ("encodage %s matériel" % fmt.label if current_hardware
+                 else "encodage %s" % fmt.label)
+        _report(progress, 0.05, "%s…" % label)
+        command = build_command(info, temporary, format_key, settings,
+                                hardware=current_hardware)
         ffmpeg_tools.run_ffmpeg(
-            command, label="encodage %s" % fmt.label, duration=produced,
+            command, label=label, duration=produced,
             on_progress=lambda fraction, message: _report(
                 progress, 0.05 + 0.92 * fraction, message),
             cancel=cancel)
+
+    try:
+        try:
+            encode(hardware)
+        except ffmpeg_tools.FFmpegError:
+            if hardware is None:
+                raise
+            fallback = True
+            warnings.append(
+                "accélération %s indisponible pour cette vidéo : repli sur "
+                "le processeur." % hardware.label)
+            _report(progress, 0.05, "repli sur le processeur…")
+            encode(None)
+            hardware = None
         if is_cancelled(cancel):
             raise Cancelled()
         if not os.path.isfile(temporary) or os.path.getsize(temporary) == 0:
@@ -702,6 +874,9 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
         "path": dest,
         "format": fmt,
         "copy": bool(settings.copy),
+        "hardware": hardware.key if hardware is not None else None,
+        "hardware_label": hardware.label if hardware is not None else None,
+        "hardware_fallback": fallback,
         "size": size,
         "source_size": source_size,
         "width": width,
@@ -709,7 +884,7 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
         "duration": produced,
         "elapsed": time.time() - started,
         "ratio": (size / source_size) if source_size else None,
-        "warnings": list(info.warnings),
+        "warnings": warnings,
     }
 
 

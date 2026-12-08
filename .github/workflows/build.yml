@@ -164,16 +164,21 @@ jobs:
           ./dist/ConvertiaStudio/ConvertiaStudio --cli raw.kdc -f jpeg -o raw-out.jpg --force
           test -s raw-out.jpg
 
-      - name: ffmpeg statique embarqué
+      - name: ffmpeg embarqué (VAAPI)
         run: |
-          if curl -fsSL -o ffmpeg-static.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz; then
+          # BtbN fournit des binaires Linux avec VAAPI (H.265 matériel) ;
+          # l'archive johnvansickle ne l'active pas.
+          if curl -fsSL -o ffmpeg-static.tar.xz \
+              https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz; then
             mkdir -p ffmpeg-static
             tar xf ffmpeg-static.tar.xz -C ffmpeg-static --strip-components=1
             mkdir -p dist/ConvertiaStudio/bin
-            cp ffmpeg-static/ffmpeg ffmpeg-static/ffprobe dist/ConvertiaStudio/bin/
+            cp ffmpeg-static/bin/ffmpeg ffmpeg-static/bin/ffprobe dist/ConvertiaStudio/bin/
             dist/ConvertiaStudio/bin/ffprobe -version | head -1
+            dist/ConvertiaStudio/bin/ffmpeg -hide_banner -encoders \
+              | grep -q hevc_vaapi
           else
-            echo "::warning::archive ffmpeg statique indisponible ; ffmpeg système requis"
+            echo "::warning::archive ffmpeg VAAPI indisponible ; ffmpeg système requis"
           fi
 
       - name: Lanceur Linux et dépendances
@@ -191,6 +196,9 @@ jobs:
           ./dist/ConvertiaStudio/ConvertiaStudio --cli --video /tmp/smoke.mp4 \
             -f webm --resize 240x180 -o /tmp/smoke-video.webm --force
           test -s /tmp/smoke-video.webm
+          ./dist/ConvertiaStudio/ConvertiaStudio --cli --list-gpu
+          ./dist/ConvertiaStudio/ConvertiaStudio --cli --video /tmp/smoke.mp4 \
+            --benchmark --end 0.5 --quiet
 
       - name: Documentation et archive
         run: |

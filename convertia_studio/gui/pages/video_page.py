@@ -16,7 +16,9 @@ from ...paths import same_path
 from ...image import engine as image_engine
 from ...video import engine, formats
 from .. import theme, widgets
-from ..worker import (VideoConvertWorker, VideoDescribeWorker,
+from ..gpu_benchmark import BenchmarkDialog
+from ..worker import (HardwareProbeWorker, VideoBenchmarkWorker,
+                      VideoConvertWorker, VideoDescribeWorker,
                       VideoEstimateWorker, VideoThumbWorker)
 
 FILE_FILTER = (
@@ -133,6 +135,11 @@ class VideoPage(QWidget):
         self._estimate_pending = False
         self._estimate_token = 0
         self._encoders_checked = False
+        self._gpu_encoders = ()
+        self._gpu_worker = None
+        self._gpu_requested = False
+        self._benchmark_worker = None
+        self._benchmarking = False
 
         self.setAcceptDrops(True)
         self._build()
@@ -396,6 +403,29 @@ class VideoPage(QWidget):
         self.audio_combo.currentIndexChanged.connect(self._settings_changed)
         settings.add_layout(self._row("Audio", self.audio_combo))
 
+        self.gpu_combo = QComboBox()
+        self.gpu_combo.addItem("Processeur (CPU)", "off")
+        self.gpu_combo.addItem("Détection…", None)
+        self.gpu_combo.model().item(1).setEnabled(False)
+        self.gpu_combo.setEnabled(False)
+        self.gpu_combo.setToolTip(
+            "Encodeur H.265 matériel. La détection teste réellement chaque "
+            "backend ; en cas d'échec, le processeur prend le relais.")
+        self.gpu_combo.currentIndexChanged.connect(self._gpu_changed)
+        settings.add_layout(self._row("Accél.", self.gpu_combo))
+        self.gpu_note = QLabel("")
+        self.gpu_note.setObjectName("Faint")
+        self.gpu_note.setWordWrap(True)
+        self.gpu_note.setVisible(False)
+        settings.add(self.gpu_note)
+        self.benchmark_button = widgets.small_ghost("Benchmark CPU/GPU",
+                                                    "spark")
+        self.benchmark_button.setToolTip(
+            "Encode un court extrait avec le processeur et chaque encodeur "
+            "matériel détecté, puis compare temps et poids.")
+        self.benchmark_button.clicked.connect(self._run_benchmark)
+        settings.add(self.benchmark_button)
+
         self.copy_check = QCheckBox("Copie rapide — sans réencodage")
         self.copy_check.setToolTip(
             "Copie les flux vidéo et audio tels quels dans le nouveau "
@@ -522,7 +552,9 @@ class VideoPage(QWidget):
         settings = engine.VideoSettings(
             crf=self.crf_slider.value(),
             speed=self.speed_combo.currentData() or "balanced",
-            audio_mode=audio_mode, audio_bitrate=audio_bitrate)
+            audio_mode=audio_mode, audio_bitrate=audio_bitrate,
+            gpu=(self.gpu_combo.currentData() or "off")
+            if self._format_key == "h265" else "off")
         audio_label = self.audio_combo.currentText()
         if not audio_label:
             codec = "Opus" if video_format.audio_codec == "libopus" else "AAC"
@@ -532,6 +564,8 @@ class VideoPage(QWidget):
             settings.crf, self.speed_combo.currentText(), audio_label)
         if self.copy_check.isChecked():
             summary += " · copie rapide réservée au fichier seul"
+        elif settings.gpu != "off":
+            summary += " · " + self.gpu_combo.currentText()
         return batch.BatchTemplate("video", self._format_key, summary, settings)
 
     def _settings(self):
@@ -553,7 +587,9 @@ class VideoPage(QWidget):
             start=float(self.start_spin.value()),
             end=end,
             audio_mode=audio_mode, audio_bitrate=audio_bitrate,
-            copy=self.copy_check.isChecked())
+            copy=self.copy_check.isChecked(),
+            gpu=(self.gpu_combo.currentData() or "off")
+            if self._format_key == "h265" else "off")
 
     def _update_size_result(self):
         if not self._info:
@@ -680,6 +716,68 @@ class VideoPage(QWidget):
                        "sur les images clés.")
         self.copy_note.setText(message)
 
+    def _start_gpu_probe(self):
+        if self._gpu_requested or self._shutting_down:
+            return
+        self._gpu_requested = True
+        worker = HardwareProbeWorker(self)
+        worker.done.connect(self._gpu_ready)
+        worker.failed.connect(self._gpu_failed)
+        self._gpu_worker = worker
+        worker.start()
+
+    def _gpu_ready(self, encoders):
+        self._gpu_encoders = tuple(encoders or ())
+        current = self.gpu_combo.currentData()
+        self.gpu_combo.blockSignals(True)
+        self.gpu_combo.clear()
+        self.gpu_combo.addItem("Processeur (CPU)", "off")
+        if self._gpu_encoders:
+            self.gpu_combo.addItem("Automatique (GPU)", "auto")
+            for encoder in self._gpu_encoders:
+                self.gpu_combo.addItem(encoder.label, encoder.key)
+        else:
+            self.gpu_combo.addItem("Aucun GPU H.265 détecté", None)
+            self.gpu_combo.model().item(self.gpu_combo.count() - 1).setEnabled(
+                False)
+        index = self.gpu_combo.findData(current)
+        self.gpu_combo.setCurrentIndex(max(0, index))
+        self.gpu_combo.blockSignals(False)
+        self._refresh_controls()
+        if self._info:
+            self._settings_changed()
+
+    def _gpu_failed(self, message):
+        self._gpu_encoders = ()
+        self.gpu_combo.blockSignals(True)
+        self.gpu_combo.clear()
+        self.gpu_combo.addItem("Processeur (CPU)", "off")
+        index = self.gpu_combo.count()
+        self.gpu_combo.addItem("Détection impossible", None)
+        self.gpu_combo.model().item(index).setEnabled(False)
+        self.gpu_combo.blockSignals(False)
+        self.gpu_combo.setToolTip(message)
+        self._refresh_controls()
+
+    def _gpu_changed(self, _index=None):
+        self._update_gpu_note()
+        self._refresh_controls()
+        self._settings_changed()
+
+    def _update_gpu_note(self):
+        available = (self._info is not None
+                     and self._format_key == "h265"
+                     and not self.copy_check.isChecked()
+                     and bool(self._gpu_encoders))
+        selected = self.gpu_combo.currentData() or "off"
+        if not available or selected == "off":
+            self.gpu_note.setVisible(False)
+            return
+        self.gpu_note.setVisible(True)
+        self.gpu_note.setText(
+            "H.265 matériel : %s. Repli automatique sur le processeur en cas "
+            "d'échec." % self.gpu_combo.currentText())
+
     def _settings_changed(self, *_args):
         if not self._info or self._busy:
             return
@@ -743,9 +841,10 @@ class VideoPage(QWidget):
 
     def _refresh_controls(self):
         busy = self._busy
+        locked = busy or self._benchmarking
         has_source = self._info is not None
         copy_checked = self.copy_check.isChecked()
-        transforms = has_source and not busy and not copy_checked
+        transforms = has_source and not locked and not copy_checked
         custom = transforms and self._size_mode() == "custom"
         for spin in (self.width_spin, self.height_spin):
             spin.setEnabled(custom)
@@ -755,28 +854,38 @@ class VideoPage(QWidget):
             widget.setEnabled(transforms)
         self.crf_slider.setEnabled(transforms)
         self.fill_check.setEnabled(transforms)
-        self.copy_check.setEnabled(has_source and not busy
+        self.copy_check.setEnabled(has_source and not locked
                                    and self._copy_possible())
-        self.audio_combo.setEnabled(has_source and not busy
+        self.audio_combo.setEnabled(has_source and not locked
                                     and self._info.has_audio)
+        gpu_available = (has_source and not locked and not copy_checked
+                         and self._format_key == "h265"
+                         and bool(self._gpu_encoders))
+        self.gpu_combo.setEnabled(gpu_available)
+        self.benchmark_button.setEnabled(gpu_available)
+        self.benchmark_button.setText(
+            "Benchmark…" if self._benchmarking else "Benchmark CPU/GPU")
+        self._update_gpu_note()
         self._update_copy_controls()
-        self.browse_output.setEnabled(not busy)
-        self.output_edit.setEnabled(not busy)
+        self.browse_output.setEnabled(not locked)
+        self.output_edit.setEnabled(not locked)
         has_duration = has_source and bool(self._info.duration)
-        self.start_spin.setEnabled(has_duration and not busy)
-        self.end_spin.setEnabled(has_duration and not busy)
-        self.scrub_slider.setEnabled(has_duration and not busy)
-        self.grab_button.setEnabled(has_source and not busy)
-        self.start_here.setEnabled(has_duration and not busy)
-        self.end_here.setEnabled(has_duration and not busy)
+        self.start_spin.setEnabled(has_duration and not locked)
+        self.end_spin.setEnabled(has_duration and not locked)
+        self.scrub_slider.setEnabled(has_duration and not locked)
+        self.grab_button.setEnabled(has_source and not locked)
+        self.start_here.setEnabled(has_duration and not locked)
+        self.end_here.setEnabled(has_duration and not locked)
         for card in self._format_cards.values():
             supported = (not self._encoders_checked
                          or engine.format_supported(card.format.key))
-            card.setEnabled(not busy and supported)
+            card.setEnabled(not locked and supported)
         self.convert_button.setEnabled(
-            not busy and has_source and bool(self.output_edit.text().strip()))
-        self.convert_button.setText("Conversion…" if busy
-                                    else "Convertir la vidéo")
+            not locked and has_source
+            and bool(self.output_edit.text().strip()))
+        self.convert_button.setText(
+            "Benchmark…" if self._benchmarking else
+            ("Conversion…" if busy else "Convertir la vidéo"))
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
 
@@ -798,6 +907,7 @@ class VideoPage(QWidget):
         super().showEvent(event)
         if not self._encoders_checked:
             self._check_encoders()
+            self._start_gpu_probe()
             self._refresh_controls()
 
     def _update_format_hint(self):
@@ -901,6 +1011,7 @@ class VideoPage(QWidget):
         if self._busy:
             return
         self._check_encoders()
+        self._start_gpu_probe()
         path = os.fspath(path)
         if not formats.is_supported_input(path):
             self._set_note("Extension non vidéo : %s"
@@ -1132,6 +1243,45 @@ class VideoPage(QWidget):
         self._set_note("Image enregistrée : %s" % widgets.elide(path, 44),
                        theme.COLORS["green"])
 
+    # -- benchmark -------------------------------------------------------
+    def _run_benchmark(self):
+        if (self._busy or self._benchmarking or not self._info
+                or self._format_key != "h265" or not self._gpu_encoders):
+            return
+        self._benchmarking = True
+        self.status.setText("Benchmark CPU / GPU…")
+        self._set_note("Comparaison des encodeurs sur un court extrait…",
+                       theme.COLORS["amber"])
+        worker = VideoBenchmarkWorker(
+            self._info, self._format_key, self._settings(), parent=self)
+        worker.progress.connect(self._benchmark_progress)
+        worker.done.connect(self._benchmark_done)
+        worker.failed.connect(self._benchmark_failed)
+        worker.finished.connect(
+            lambda worker=worker: self._benchmark_finished(worker))
+        self._benchmark_worker = worker
+        self._refresh_controls()
+        worker.start()
+
+    def _benchmark_progress(self, message):
+        self.status.setText(message)
+
+    def _benchmark_done(self, results):
+        self._benchmarking = False
+        self.status.setText("Benchmark terminé")
+        if results:
+            BenchmarkDialog(results, self).exec()
+
+    def _benchmark_failed(self, message):
+        self.status.setText("Benchmark impossible")
+        self._set_note(message, theme.COLORS["red"])
+
+    def _benchmark_finished(self, worker):
+        if worker is self._benchmark_worker:
+            self._benchmark_worker = None
+        self._benchmarking = False
+        self._refresh_controls()
+
     # -- comparaison et conversion ----------------------------------------
     def _update_compare(self):
         if not self._info:
@@ -1153,7 +1303,7 @@ class VideoPage(QWidget):
             self.delta_pill.set_tint(theme.COLORS["text_faint"])
 
     def start_conversion(self):
-        if self._busy or not self._info:
+        if self._busy or self._benchmarking or not self._info:
             return
         destination = self.output_edit.text().strip()
         if not destination:
@@ -1193,6 +1343,9 @@ class VideoPage(QWidget):
         self._convert_worker.cancelled.connect(self._on_cancelled)
         self._convert_worker.start()
         action = "Copie des flux" if self.copy_check.isChecked() else "Encodage"
+        gpu = self._settings().gpu
+        if gpu not in ("off", "auto"):
+            action += " matériel"
         self._set_note("%s %s…%s"
                        % (action, video_format.label,
                           " · " + " · ".join(warnings) if warnings else ""),
@@ -1210,17 +1363,31 @@ class VideoPage(QWidget):
         self._update_compare()
         duration_label = (engine.format_duration(result["duration"])
                           if result["duration"] else "durée inconnue")
+        if result["copy"]:
+            mode = " (copie)"
+        elif result.get("hardware"):
+            mode = " · " + result["hardware_label"]
+        elif result.get("hardware_fallback"):
+            mode = " · repli CPU"
+        else:
+            mode = ""
         self.status.setText("Terminé — %s%s · %d × %d px · %s · %s"
-                            % (result["format"].label,
-                               " (copie)" if result["copy"] else "",
+                            % (result["format"].label, mode,
                                result["width"], result["height"],
                                duration_label,
                                widgets.human_size(result["size"])))
         delta = image_engine.delta_label(result["source_size"],
                                          result["size"])
-        self._set_note("Fichier écrit : %s (%s)"
-                       % (os.path.basename(result["path"]), delta),
-                       theme.COLORS["green"])
+        if result.get("hardware_fallback"):
+            self._set_note(
+                "Fichier écrit : %s (%s) — accélération matérielle "
+                "indisponible, repli sur le processeur."
+                % (os.path.basename(result["path"]), delta),
+                theme.COLORS["amber"])
+        else:
+            self._set_note("Fichier écrit : %s (%s)"
+                           % (os.path.basename(result["path"]), delta),
+                           theme.COLORS["green"])
         self.statusMessage.emit("Conversion terminée")
         self._refresh_controls()
 
@@ -1258,10 +1425,15 @@ class VideoPage(QWidget):
         if (self._estimate_worker is not None
                 and self._estimate_worker.isRunning()):
             self._estimate_worker.cancel()
+        if (self._benchmark_worker is not None
+                and self._benchmark_worker.isRunning()):
+            self._benchmark_worker.cancel()
         self._thumb_timer.stop()
         self._estimate_timer.stop()
+        self._benchmarking = False
         for worker in (self._describe_worker, self._thumb_worker,
-                       self._estimate_worker, self._convert_worker):
+                       self._estimate_worker, self._gpu_worker,
+                       self._benchmark_worker, self._convert_worker):
             if worker is not None and worker.isRunning():
                 worker.wait()
 

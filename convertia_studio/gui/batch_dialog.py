@@ -404,9 +404,16 @@ class BatchDialog(QDialog):
         self._finish_item(index)
         entry = self._entries[index]
         size = result.get("size") or 0
-        self.console.ok("%s · %s"
+        detail = ""
+        if result.get("hardware"):
+            detail = " · " + (result.get("hardware_label")
+                              or result["hardware"])
+        elif result.get("hardware_fallback"):
+            detail = " · repli CPU"
+        self.console.ok("%s · %s%s"
                         % (os.path.basename(entry.source),
-                           batch.size_label(size) if size else "converti"))
+                           batch.size_label(size) if size else "converti",
+                           detail))
 
     def _on_item_failed(self, index, message):
         self._finish_item(index)

@@ -162,6 +162,28 @@ La page montre une vignette à la position choisie, le poids estimé avant /
 après (affiné par un court encodage d'échantillon) et permet d'**extraire
 l'image courante** en PNG.
 
+#### Accélération matérielle H.265
+
+Le sélecteur **« Accélération »** propose le processeur, le mode automatique
+et les backends réellement détectés : **AMD VAAPI** (Linux), **AMD AMF**
+(Windows), **NVIDIA NVENC** et **Intel QSV**. La détection ne se contente pas
+de lire `ffmpeg -encoders` : chaque backend est testé par un micro-encodage,
+puis le résultat est mis en cache pour la session.
+
+L'accélération est réservée pour l'instant au format **MP4 · H.265**. Le
+curseur de qualité est converti en QP/CQ adapté au backend ; le mode
+automatique choisit le backend prioritaire (NVENC, QSV, AMF, VAAPI). Si le
+backend demandé est absent ou si l'encodage matériel échoue, la conversion
+continue avec le processeur et le bilan l'indique. Le bouton **« Benchmark
+CPU/GPU »** encode le même extrait avec chaque backend et compare temps et
+poids.
+
+Sous Linux, l'archive embarque un ffmpeg compilé avec VAAPI ; l'accès au
+périphérique `/dev/dri/renderD*` est nécessaire (groupe `render` ou `video`).
+Sous Windows, le ffmpeg gyan fournit AMF, NVENC et QSV selon le pilote
+installé. Ces encodeurs privilégient la vitesse : à qualité perçue comparable,
+leurs fichiers sont souvent plus gros que ceux de x265.
+
 ## Traiter un dossier
 
 Le bouton **« Traiter un dossier… »** de la barre latérale (ou le
@@ -212,6 +234,11 @@ python3 -m convertia_studio --video clip.mov -f webm --crf 32 \
 # remux rapide sans réencodage (MKV accepte le H.264/AAC source)
 python3 -m convertia_studio --video film.mp4 -f mkv --copy -o film.mkv
 
+# H.265 matériel : liste les backends, compare-les puis encode avec AMD VAAPI
+python3 -m convertia_studio --list-gpu
+python3 -m convertia_studio --video film.mkv --benchmark --end 3
+python3 -m convertia_studio --video film.mkv -f h265 --gpu vaapi -o film.mp4
+
 # analyser une source sans convertir
 python3 -m convertia_studio "mon projet.aup4" --info
 python3 -m convertia_studio --video film.mkv --info
@@ -227,8 +254,10 @@ Options image : `-Q/--quality`, `--resize`, `--crop`, `--rotate`, `--flip-h`,
 `--flip-v`.
 Options vidéo (avec `--video`) : `--crf`, `--video-speed`, `--start`, `--end`,
 `--fps`, `--speed`, `--fill`, `--no-audio`, `--audio-copy`, `--copy`,
-`--audio-bitrate`, `--resize`, `--rotate`. `--copy` est incompatible avec les
-transformations et les réglages de qualité.
+`--audio-bitrate`, `--resize`, `--rotate`, `--gpu`, `--list-gpu`,
+`--benchmark`. `--copy` est incompatible avec les transformations et les
+réglages de qualité. `--gpu` accepte `off`, `auto`, `vaapi`, `nvenc`, `qsv`
+ou `amf` (H.265 uniquement).
 Options communes : `-o/--output`, `-f/--format`, `--info`, `--list-formats`,
 `--list-image-formats`, `--list-video-formats`, `-q/--quiet`, `--force`,
 `--version`.
@@ -296,7 +325,10 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - résolution limitée à 8K ; une vidéo sans durée connue désactive la découpe
   et l'estimation, avec une progression indéterminée ;
 - copie de flux (remux) sans réencodage quand le codec source est compatible
-  avec le conteneur cible, avec découpe alignée sur les images clés.
+  avec le conteneur cible, avec découpe alignée sur les images clés ;
+- accélération H.265 matérielle optionnelle (VAAPI/AMF/NVENC/QSV) avec repli
+  processeur automatique et benchmark intégré ; les autres codecs restent
+  logiciels.
 
 Limites actuelles : une seule piste vidéo et une seule piste audio (la
 première), pas de sous-titres ni de chapitres ajoutés, pas de conversion HDR →

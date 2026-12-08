@@ -8,9 +8,10 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from convertia_studio import cli, ffmpeg_tools
-from convertia_studio.video import engine, formats
+from convertia_studio.video import engine, formats, hardware
 
 
 def have_ffmpeg():
@@ -292,6 +293,116 @@ class VideoTestCase(unittest.TestCase):
                              "-o", self.path("cli-copie.webm"), "--force"])
         self.assertEqual(code, 2)
         self.assertIn("incompatible", error.getvalue())
+
+    def test_commande_vaapi(self):
+        info = engine.describe(self.sample)
+        encoder = hardware.HardwareEncoder(
+            key="vaapi", label="AMD (VAAPI)", device="/dev/dri/renderD128")
+        settings = engine.VideoSettings(crf=26, gpu="vaapi")
+        command = engine.build_command(info, self.path("gpu.mp4"), "h265",
+                                       settings, hardware=encoder)
+        joined = " ".join(command)
+        self.assertIn("-vaapi_device /dev/dri/renderD128", joined)
+        self.assertIn("format=nv12,hwupload", joined)
+        self.assertIn("-c:v hevc_vaapi", joined)
+        self.assertIn("-rc_mode CQP", joined)
+        self.assertIn("-qp 26", joined)
+        self.assertNotIn("libx265", joined)
+        self.assertNotIn("-pix_fmt", joined)
+        self.assertIn("-tag:v hvc1", joined)
+
+    def test_commande_nvenc_qsv_amf(self):
+        info = engine.describe(self.sample)
+        expectations = {
+            "nvenc": ("hevc_nvenc", "-rc constqp"),
+            "qsv": ("hevc_qsv", "-global_quality 26"),
+            "amf": ("hevc_amf", "-rc cqp"),
+        }
+        for key, (encoder_name, option) in expectations.items():
+            encoder = hardware.HardwareEncoder(key=key, label=key)
+            command = engine.build_command(
+                info, self.path("gpu.mp4"), "h265",
+                engine.VideoSettings(crf=26, gpu=key), hardware=encoder)
+            joined = " ".join(command)
+            self.assertIn("-c:v " + encoder_name, joined)
+            self.assertIn(option, joined)
+            self.assertNotIn("libx265", joined)
+
+    def test_resolution_hardware(self):
+        settings = engine.VideoSettings(gpu="off")
+        self.assertEqual(engine.resolve_hardware("h265", settings),
+                         (None, None))
+        settings = engine.VideoSettings(gpu="auto")
+        self.assertEqual(engine.resolve_hardware("mp4", settings)[0], None)
+        self.assertIn("H.265", engine.resolve_hardware("mp4", settings)[1])
+        with mock.patch.object(engine, "detect_hardware", return_value=()):
+            encoder, warning = engine.resolve_hardware(
+                "h265", engine.VideoSettings(gpu="auto"))
+        self.assertIsNone(encoder)
+        self.assertIn("aucun encodeur", warning.lower())
+        with mock.patch.object(engine, "detect_hardware", return_value=()):
+            encoder, warning = engine.resolve_hardware(
+                "h265", engine.VideoSettings(gpu="vaapi"))
+        self.assertIsNone(encoder)
+        self.assertIn("indisponible", warning)
+
+    def test_repli_sur_le_processeur(self):
+        encoder = hardware.HardwareEncoder(key="vaapi", label="AMD (VAAPI)",
+                                           device="/dev/dri/renderD128")
+        calls = []
+
+        def fake_ffmpeg(command, **_kwargs):
+            calls.append(command)
+            if len(calls) == 1:
+                raise ffmpeg_tools.FFmpegError("échec matériel simulé")
+            with open(command[-1], "wb") as handle:
+                handle.write(b"x" * 128)
+
+        settings = engine.VideoSettings(crf=28, speed="fast", gpu="vaapi",
+                                        width=160, height=120)
+        with mock.patch.object(engine, "resolve_hardware",
+                               return_value=(encoder, None)), \
+                mock.patch.object(engine.ffmpeg_tools, "run_ffmpeg",
+                                  side_effect=fake_ffmpeg):
+            result = engine.convert(self.sample, self.path("repli.mp4"),
+                                    "h265", settings)
+        self.assertTrue(result["hardware_fallback"])
+        self.assertIsNone(result["hardware"])
+        self.assertEqual(result["size"], 128)
+        self.assertIn("hevc_vaapi", " ".join(calls[0]))
+        self.assertIn("libx265", " ".join(calls[1]))
+        self.assertTrue(any("repli" in warning for warning in result["warnings"]))
+
+    def test_benchmark_cpu_seul(self):
+        info = engine.describe(self.sample)
+        with mock.patch.object(engine, "detect_hardware", return_value=()):
+            results = engine.benchmark(
+                info, "h265", engine.VideoSettings(crf=28, speed="fast"),
+                seconds=0.5)
+        self.assertEqual([item["key"] for item in results], ["cpu"])
+        self.assertIsNone(results[0]["error"])
+        self.assertGreater(results[0]["size"], 0)
+        self.assertGreater(results[0]["elapsed"], 0)
+
+    def test_detection_sans_binaire(self):
+        hardware.clear_cache()
+        try:
+            with mock.patch.object(hardware, "_binaries", return_value=[]):
+                self.assertEqual(hardware.detect(), ())
+        finally:
+            hardware.clear_cache()
+
+    def test_cli_liste_gpu(self):
+        encoder = hardware.HardwareEncoder(
+            key="vaapi", label="AMD (VAAPI)", device="/dev/dri/renderD128")
+        stream = io.StringIO()
+        with mock.patch.object(engine, "detect_hardware",
+                               return_value=(encoder,)), \
+                contextlib.redirect_stdout(stream):
+            code = cli.main(["--list-gpu"])
+        self.assertEqual(code, 0)
+        self.assertIn("AMD (VAAPI)", stream.getvalue())
+        self.assertIn("/dev/dri/renderD128", stream.getvalue())
 
     def test_copie_audio_selon_conteneur(self):
         info = engine.describe(self.sample)

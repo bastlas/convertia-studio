@@ -1,5 +1,27 @@
 # Journal des versions
 
+## 2.5.0 — 8 décembre 2026
+
+Accélération matérielle H.265 (lot 3) :
+
+- **détection réelle** des encodeurs H.265 VAAPI, NVENC, QSV et AMF : chaque
+  backend est validé par un micro-encodage (un encodeur seulement listé par
+  ffmpeg mais sans pilote est écarté) ;
+- **sélecteur** « Accélération » sur la page Vidéo (processeur, automatique ou
+  backend détecté) et options `--gpu` / `--list-gpu` en ligne de commande ;
+- mappage des réglages de qualité vers QP/CQ selon le backend, avec presets de
+  vitesse adaptés ; **AMD** visé en priorité : VAAPI sous Linux, AMF sous
+  Windows ;
+- **repli automatique** sur le processeur si le backend demandé est absent ou
+  si l'encodage matériel échoue, avec un avertissement explicite ;
+- **benchmark intégré** (bouton « Benchmark CPU/GPU », option `--benchmark`) :
+  même extrait, même qualité, temps et poids comparés pour chaque encodeur ;
+- la version Linux embarque désormais un ffmpeg BtbN compilé avec **VAAPI**
+  (l'ancien binaire statique ne l'activait pas) ; Windows utilise le ffmpeg
+  gyan avec AMF/NVENC/QSV ;
+- l'accélération matérielle concerne pour l'instant **H.265 uniquement** ;
+  H.264, VP9 et la copie de flux restent inchangés.
+
 ## 2.4.1 — 8 décembre 2026
 
 - correction de l'affichage de la ligne « OK : … » sous Windows lorsque la

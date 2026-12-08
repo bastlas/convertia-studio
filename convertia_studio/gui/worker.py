@@ -261,6 +261,54 @@ class VideoConvertWorker(QThread):
             self.failed.emit(str(error))
 
 
+class HardwareProbeWorker(QThread):
+    """Détecte les encodeurs H.265 matériels hors du fil graphique."""
+
+    done = Signal(object)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            from ..video import engine
+
+            self.done.emit(engine.detect_hardware())
+        except Exception as error:  # noqa: BLE001 - message utilisateur
+            self.failed.emit(str(error))
+
+
+class VideoBenchmarkWorker(QThread):
+    """Compare le processeur et les encodeurs matériels."""
+
+    progress = Signal(str)
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, info, format_key, settings, parent=None):
+        super().__init__(parent)
+        self._info = info
+        self._format_key = format_key
+        self._settings = settings
+        self._cancel = CancelToken()
+
+    def cancel(self):
+        self._cancel.cancel()
+
+    def run(self):
+        try:
+            from ..video import engine
+
+            results = engine.benchmark(
+                self._info, self._format_key, self._settings,
+                on_step=self.progress.emit, cancel=self._cancel)
+        except Cancelled:
+            return
+        except Exception as error:  # noqa: BLE001 - message utilisateur
+            self.failed.emit(str(error))
+            return
+        if not self._cancel.is_set():
+            self.done.emit(results)
+
+
 class VideoEstimateWorker(QThread):
     """Affine l'estimation vidéo par un court encodage d'échantillon."""
 

@@ -117,6 +117,14 @@ def build_parser():
                         help="liste les formats d'image de sortie disponibles")
     parser.add_argument("--list-video-formats", action="store_true",
                         help="liste les formats vidéo de sortie disponibles")
+    parser.add_argument("--gpu", default="off",
+                        choices=("off", "auto", "vaapi", "nvenc", "qsv", "amf"),
+                        help="accélération H.265 matérielle (auto ou backend)")
+    parser.add_argument("--list-gpu", action="store_true",
+                        help="liste les encodeurs H.265 matériels détectés")
+    parser.add_argument("--benchmark", action="store_true",
+                        help="compare le processeur et les encodeurs H.265 "
+                             "matériels sur un court extrait")
     parser.add_argument("-q", "--quiet", action="store_true",
                         help="n'affiche pas la progression")
     parser.add_argument("--force", action="store_true",
@@ -159,10 +167,16 @@ def main(argv=None):
     if args.list_video_formats:
         _print_video_formats()
         return 0
+    if args.list_gpu:
+        _print_gpu()
+        return 0
     if not args.source:
         parser.print_help()
         return 2
 
+    if args.benchmark and not args.video:
+        print("erreur : --benchmark nécessite --video", file=sys.stderr)
+        return 2
     if args.video:
         return _convert_video(args)
 
@@ -357,7 +371,10 @@ def _convert_video(args):
     if args.info:
         return 0
 
-    format_key = args.format or video_formats.guess_format(args.output) or "mp4"
+    format_key = (args.format
+                  or (video_formats.guess_format(args.output)
+                      if args.output else None)
+                  or ("h265" if args.benchmark else "mp4"))
     if format_key not in video_formats.FORMAT_KEYS:
         print("erreur : format vidéo inconnu %r (voir --list-video-formats)"
               % format_key, file=sys.stderr)
@@ -405,7 +422,7 @@ def _convert_video(args):
         rotation=int(args.rotate or 0), speed_factor=float(args.speed or 1.0),
         start=start, end=end, audio_mode=audio_mode,
         audio_bitrate=args.audio_bitrate or video_format.default_audio_bitrate,
-        copy=args.copy)
+        copy=args.copy, gpu=args.gpu)
     if audio_mode == "copy" and abs(settings.speed_factor - 1.0) > 1e-6:
         print("erreur : --audio-copy est incompatible avec --speed",
               file=sys.stderr)
@@ -439,6 +456,18 @@ def _convert_video(args):
                      video_format.label), file=sys.stderr)
             return 2
 
+    if args.benchmark:
+        try:
+            results = video_engine.benchmark(
+                info, format_key, settings,
+                on_step=None if args.quiet else
+                lambda message: print(message))
+        except KeyboardInterrupt:
+            print("\ninterrompu", file=sys.stderr)
+            return 130
+        _print_benchmark(results)
+        return 0
+
     output = args.output or video_engine.default_output_path(info.path,
                                                             format_key)
     if os.path.exists(output) and not args.force:
@@ -460,14 +489,60 @@ def _convert_video(args):
     _print_warnings(result["warnings"])
     delta = " · " + image_engine.delta_label(result["source_size"],
                                              result["size"])
+    if result["copy"]:
+        mode = ", copie de flux"
+    elif result.get("hardware_fallback"):
+        mode = ", repli processeur"
+    elif result.get("hardware"):
+        mode = ", " + (result.get("hardware_label") or result["hardware"])
+    else:
+        mode = ""
     print("OK : %s (%s%s · %d × %d px · %s · %s%s · %.1f s)"
-          % (result["path"], result["format"].label,
-             ", copie de flux" if result["copy"] else "",
+          % (result["path"], result["format"].label, mode,
              result["width"], result["height"],
              video_engine.format_duration(result["duration"]),
              image_engine.human_size(result["size"]), delta,
              result["elapsed"]))
     return 0
+
+
+def _print_gpu():
+    encoders = video_engine.detect_hardware()
+    if not encoders:
+        print("Aucun encodeur H.265 matériel utilisable.")
+        print("Le processeur reste disponible pour toutes les conversions.")
+        return
+    print("Encodeurs H.265 matériels détectés :")
+    for encoder in encoders:
+        detail = " · %s" % encoder.device if encoder.device else ""
+        print("  %-22s%s" % (encoder.label, detail))
+    print("Backend automatique : %s" % encoders[0].label)
+
+
+def _print_benchmark(results):
+    if not results:
+        print("Aucun résultat de benchmark.")
+        return
+    cpu = next((item for item in results if item["key"] == "cpu"), None)
+    print("%-24s %9s %11s %10s" % ("ENCODEUR", "TEMPS", "POIDS", "VS CPU"))
+    for item in results:
+        if item["error"]:
+            print("%-24s échec : %s"
+                  % (item["label"], item["error"].splitlines()[0][:60]))
+            continue
+        weight = image_engine.human_size(item["size"])
+        if cpu and cpu["elapsed"] and cpu["size"] and item is not cpu:
+            speed = cpu["elapsed"] / item["elapsed"]
+            size = "%.0f %%" % (100.0 * item["size"] / cpu["size"])
+            comparison = "×%.1f · %s" % (speed, size)
+        else:
+            comparison = "référence"
+        print("%-24s %8.2f s %11s %10s"
+              % (item["label"], item["elapsed"], weight, comparison))
+    duration = results[0]["duration"]
+    if duration:
+        print("Échantillon : %.1f s · le poids du GPU peut être plus élevé à "
+              "qualité comparable." % duration)
 
 
 def _print_video_formats():
