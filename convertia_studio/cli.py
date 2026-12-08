@@ -102,6 +102,9 @@ def build_parser():
                         help="remplir le cadre vidéo en rognant les bords")
     parser.add_argument("--no-audio", action="store_true",
                         help="supprime la piste audio vidéo")
+    parser.add_argument("--copy", action="store_true",
+                        help="copier les flux sans réencodage (remux) ; "
+                             "incompatible avec les transformations")
     parser.add_argument("--audio-copy", action="store_true",
                         help="copie la piste audio sans réencodage")
     parser.add_argument("--audio-bitrate", metavar="DÉBIT",
@@ -340,7 +343,7 @@ def _convert_video(args):
               % format_key, file=sys.stderr)
         return 2
     video_format = video_formats.get_format(format_key)
-    if not video_engine.format_supported(format_key):
+    if not args.copy and not video_engine.format_supported(format_key):
         print("erreur : l'encodeur %s est absent de ffmpeg"
               % video_format.video_codec, file=sys.stderr)
         return 2
@@ -375,17 +378,46 @@ def _convert_video(args):
                  video_format.label), file=sys.stderr)
         return 2
     audio_mode = "none" if args.no_audio else (
-        "copy" if args.audio_copy else "auto")
+        "copy" if (args.audio_copy or args.copy) else "auto")
     settings = video_engine.VideoSettings(
         crf=crf, speed=args.video_speed or "balanced", width=width,
         height=height, fill=args.fill, fps=args.fps,
         rotation=int(args.rotate or 0), speed_factor=float(args.speed or 1.0),
         start=start, end=end, audio_mode=audio_mode,
-        audio_bitrate=args.audio_bitrate or video_format.default_audio_bitrate)
+        audio_bitrate=args.audio_bitrate or video_format.default_audio_bitrate,
+        copy=args.copy)
     if audio_mode == "copy" and abs(settings.speed_factor - 1.0) > 1e-6:
         print("erreur : --audio-copy est incompatible avec --speed",
               file=sys.stderr)
         return 2
+    if args.copy:
+        transforms = []
+        if args.resize:
+            transforms.append("--resize")
+        if args.fps:
+            transforms.append("--fps")
+        if int(args.rotate or 0) % 360:
+            transforms.append("--rotate")
+        if args.fill:
+            transforms.append("--fill")
+        if abs(float(args.speed or 1.0) - 1.0) > 1e-6:
+            transforms.append("--speed")
+        if args.crf is not None:
+            transforms.append("--crf")
+        if args.video_speed:
+            transforms.append("--video-speed")
+        if args.audio_bitrate:
+            transforms.append("--audio-bitrate")
+        if transforms:
+            print("erreur : --copy est incompatible avec %s"
+                  % ", ".join(transforms), file=sys.stderr)
+            return 2
+        if not video_engine.copy_compatible(info, format_key, settings):
+            print("erreur : copie sans réencodage impossible (codec %s ou "
+                  "audio %s incompatible avec %s)"
+                  % (info.video_codec, info.audio_codec or "absent",
+                     video_format.label), file=sys.stderr)
+            return 2
 
     output = args.output or video_engine.default_output_path(info.path,
                                                             format_key)
@@ -408,9 +440,11 @@ def _convert_video(args):
     _print_warnings(result["warnings"])
     delta = " · " + image_engine.delta_label(result["source_size"],
                                              result["size"])
-    print("OK : %s (%s · %d × %d px · %s · %s%s · %.1f s)"
-          % (result["path"], result["format"].label, result["width"],
-             result["height"], video_engine.format_duration(result["duration"]),
+    print("OK : %s (%s%s · %d × %d px · %s · %s%s · %.1f s)"
+          % (result["path"], result["format"].label,
+             ", copie de flux" if result["copy"] else "",
+             result["width"], result["height"],
+             video_engine.format_duration(result["duration"]),
              image_engine.human_size(result["size"]), delta,
              result["elapsed"]))
     return 0

@@ -150,8 +150,17 @@ depuis la vignette), **redimensionner** (préréglages HD → 8K, portrait, carr
 ou dimensions personnalisées, avec bandes noires ou rognage), changer la
 **cadence** (24 → 60 i/s), la **rotation** (90° / 180°), la **vitesse**
 (0,5× → 2×) et l'**audio** (AAC ou Opus, copie sans réencodage, suppression).
+
+La case **« Copie rapide — sans réencodage »** (ou `--copy` en ligne de
+commande) remuxe la vidéo sans la réencoder lorsque le codec source est
+accepté par le conteneur cible : conversion quasi instantanée et qualité
+intacte. Les réglages de taille, cadence, rotation, vitesse et qualité sont
+alors ignorés ; la découpe reste possible mais se cale sur les images clés, et
+la piste audio est retirée si le conteneur ne l'accepte pas.
+
 La page montre une vignette à la position choisie, le poids estimé avant /
-après et permet d'**extraire l'image courante** en PNG.
+après (affiné par un court encodage d'échantillon) et permet d'**extraire
+l'image courante** en PNG.
 
 ## Traiter un dossier
 
@@ -167,9 +176,9 @@ glisser-déposer d'un dossier sur la fenêtre) ouvre le traitement par lot :
    d'image, CRF / vitesse / audio de la vidéo, débit et profondeur de l'audio ;
 3. le dossier de sortie est libre (par défaut `<dossier>/converti`), et
    l'arborescence est conservée ;
-4. la conversion s'enchaîne fichier par fichier avec la progression, le
-   journal, l'annulation (y compris le fichier en cours) et un bilan
-   (convertis / échecs).
+4. la conversion traite **plusieurs fichiers à la fois** (1 à 8, réglable,
+   2 par défaut) avec une progression agrégée, le journal, l'annulation (y
+   compris les fichiers en cours) et un bilan (convertis / échecs).
 
 Les fichiers source ne sont jamais écrasés : en cas de nom déjà pris, un
 suffixe `-2`, `-3`… est ajouté. Les extensions inconnues sont ignorées et
@@ -200,6 +209,9 @@ python3 -m convertia_studio --video film.mkv -f mp4 \
 python3 -m convertia_studio --video clip.mov -f webm --crf 32 \
     --no-audio --fps 30 --speed 1.5 -o clip.webm
 
+# remux rapide sans réencodage (MKV accepte le H.264/AAC source)
+python3 -m convertia_studio --video film.mp4 -f mkv --copy -o film.mkv
+
 # analyser une source sans convertir
 python3 -m convertia_studio "mon projet.aup4" --info
 python3 -m convertia_studio --video film.mkv --info
@@ -214,8 +226,9 @@ Options audio : `-b/--bitrate`, `--depth`, `--sample-rate`, `--mono`.
 Options image : `-Q/--quality`, `--resize`, `--crop`, `--rotate`, `--flip-h`,
 `--flip-v`.
 Options vidéo (avec `--video`) : `--crf`, `--video-speed`, `--start`, `--end`,
-`--fps`, `--speed`, `--fill`, `--no-audio`, `--audio-copy`,
-`--audio-bitrate`, `--resize`, `--rotate`.
+`--fps`, `--speed`, `--fill`, `--no-audio`, `--audio-copy`, `--copy`,
+`--audio-bitrate`, `--resize`, `--rotate`. `--copy` est incompatible avec les
+transformations et les réglages de qualité.
 Options communes : `-o/--output`, `-f/--format`, `--info`, `--list-formats`,
 `--list-image-formats`, `--list-video-formats`, `-q/--quiet`, `--force`,
 `--version`.
@@ -258,6 +271,8 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - images de plus de 8 bits par canal ramenées à 8 bits ;
 - HEIC/HEIF en entrée comme en sortie ; les RAW en entrée seulement (le format
   de sortie est choisi parmi les formats classiques) ;
+- cache d'images décodées (aperçu, estimation et conversion réutilisent le même
+  décodage ; cache LRU borné, verrou par fichier) ;
 - limites mémoire : source jusqu'à 200 Mpx, image produite jusqu'à 120 Mpx
   (une erreur explicite est affichée au-delà).
 
@@ -274,11 +289,14 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - audio AAC (MP4/MKV) ou Opus (WebM), copie de la piste source sans réencodage
   quand le conteneur l'accepte, ou suppression ;
 - extraction de l'image courante en PNG ;
-- estimation du poids final (indicative) comparée à la source ;
+- estimation du poids final comparée à la source, affinée par un court
+  encodage d'échantillon (l'estimation heuristique s'affiche immédiatement) ;
 - **annulation** à tout moment (bouton ou fermeture de la fenêtre) : le
   processus ffmpeg est arrêté et aucun fichier partiel n'est conservé ;
 - résolution limitée à 8K ; une vidéo sans durée connue désactive la découpe
-  et l'estimation, avec une progression indéterminée.
+  et l'estimation, avec une progression indéterminée ;
+- copie de flux (remux) sans réencodage quand le codec source est compatible
+  avec le conteneur cible, avec découpe alignée sur les images clés.
 
 Limites actuelles : une seule piste vidéo et une seule piste audio (la
 première), pas de sous-titres ni de chapitres ajoutés, pas de conversion HDR →

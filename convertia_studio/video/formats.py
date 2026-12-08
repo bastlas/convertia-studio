@@ -24,6 +24,7 @@ class VideoFormat:
     audio_bitrates: tuple
     default_audio_bitrate: str
     audio_copy_codecs: tuple = ()   # None = tout accepter (Matroska)
+    copy_video_codecs: tuple | None = None   # None = tout accepter
 
 
 #: Résolution maximale acceptée en sortie (8K).
@@ -39,7 +40,8 @@ FORMATS = (
         crf_min=16, crf_max=34,
         audio_bitrates=("96k", "128k", "192k", "256k", "320k"),
         default_audio_bitrate="192k",
-        audio_copy_codecs=("aac", "mp3", "ac3", "eac3", "alac")),
+        audio_copy_codecs=("aac", "mp3", "ac3", "eac3", "alac"),
+        copy_video_codecs=("h264", "hevc", "av1", "mpeg4", "mjpeg")),
     VideoFormat(
         key="h265", label="MP4 · H.265", extension=".mp4", container="mp4",
         video_codec="libx265", audio_codec="aac",
@@ -48,7 +50,8 @@ FORMATS = (
         crf_min=18, crf_max=36,
         audio_bitrates=("96k", "128k", "192k", "256k"),
         default_audio_bitrate="192k",
-        audio_copy_codecs=("aac", "mp3", "ac3", "eac3", "alac")),
+        audio_copy_codecs=("aac", "mp3", "ac3", "eac3", "alac"),
+        copy_video_codecs=("h264", "hevc", "av1", "mpeg4", "mjpeg")),
     VideoFormat(
         key="mov", label="MOV · H.264", extension=".mov", container="mov",
         video_codec="libx264", audio_codec="aac",
@@ -57,7 +60,8 @@ FORMATS = (
         crf_min=16, crf_max=34,
         audio_bitrates=("96k", "128k", "192k", "256k", "320k"),
         default_audio_bitrate="192k",
-        audio_copy_codecs=("aac", "mp3", "ac3", "eac3", "alac")),
+        audio_copy_codecs=("aac", "mp3", "ac3", "eac3", "alac"),
+        copy_video_codecs=("h264", "hevc", "av1", "mpeg4", "mjpeg")),
     VideoFormat(
         key="webm", label="WebM · VP9", extension=".webm", container="webm",
         video_codec="libvpx-vp9", audio_codec="libopus",
@@ -66,7 +70,8 @@ FORMATS = (
         crf_min=20, crf_max=45,
         audio_bitrates=("64k", "96k", "128k", "160k", "192k"),
         default_audio_bitrate="128k",
-        audio_copy_codecs=("opus", "vorbis")),
+        audio_copy_codecs=("opus", "vorbis"),
+        copy_video_codecs=("vp8", "vp9", "av1")),
     VideoFormat(
         key="mkv", label="MKV · H.264", extension=".mkv", container="matroska",
         video_codec="libx264", audio_codec="aac",
@@ -75,7 +80,8 @@ FORMATS = (
         crf_min=16, crf_max=34,
         audio_bitrates=("96k", "128k", "192k", "256k", "320k"),
         default_audio_bitrate="192k",
-        audio_copy_codecs=()),   # Matroska accepte à peu près tout
+        audio_copy_codecs=(),    # Matroska accepte à peu près tout
+        copy_video_codecs=None),  # Matroska accepte à peu près tout
 )
 
 FORMAT_KEYS = tuple(fmt.key for fmt in FORMATS)

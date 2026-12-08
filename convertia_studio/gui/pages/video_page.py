@@ -17,7 +17,7 @@ from ...image import engine as image_engine
 from ...video import engine, formats
 from .. import theme, widgets
 from ..worker import (VideoConvertWorker, VideoDescribeWorker,
-                      VideoThumbWorker)
+                      VideoEstimateWorker, VideoThumbWorker)
 
 FILE_FILTER = (
     "Vidéos (*.mp4 *.m4v *.mkv *.webm *.mov *.avi *.wmv *.flv *.mpg *.mpeg "
@@ -129,6 +129,10 @@ class VideoPage(QWidget):
         self._thumb_worker = None
         self._thumb_pending = False
         self._thumb_token = 0
+        self._estimate_worker = None
+        self._estimate_pending = False
+        self._estimate_token = 0
+        self._encoders_checked = False
 
         self.setAcceptDrops(True)
         self._build()
@@ -137,6 +141,11 @@ class VideoPage(QWidget):
         self._thumb_timer.setSingleShot(True)
         self._thumb_timer.setInterval(260)
         self._thumb_timer.timeout.connect(self._start_thumbnail)
+
+        self._estimate_timer = QTimer(self)
+        self._estimate_timer.setSingleShot(True)
+        self._estimate_timer.setInterval(850)
+        self._estimate_timer.timeout.connect(self._start_estimate)
 
         self._set_note("Déposez une vidéo pour commencer.")
         self._refresh_controls()
@@ -260,10 +269,6 @@ class VideoPage(QWidget):
             card = widgets.FormatCard(video_format)
             card.setMinimumHeight(76)
             card.setMaximumHeight(76)
-            if not engine.format_supported(video_format.key):
-                card.setEnabled(False)
-                card.setToolTip("%s n'est pas disponible dans le ffmpeg "
-                                "installé." % video_format.label)
             card.setChecked(video_format.key == self._format_key)
             card.clicked.connect(
                 lambda _checked=False, key=video_format.key: self.set_format(key))
@@ -390,6 +395,21 @@ class VideoPage(QWidget):
         self.audio_combo = QComboBox()
         self.audio_combo.currentIndexChanged.connect(self._settings_changed)
         settings.add_layout(self._row("Audio", self.audio_combo))
+
+        self.copy_check = QCheckBox("Copie rapide — sans réencodage")
+        self.copy_check.setToolTip(
+            "Copie les flux vidéo et audio tels quels dans le nouveau "
+            "conteneur : conversion quasi instantanée et qualité intacte. "
+            "Nécessite un codec compatible avec le format choisi ; les "
+            "réglages de qualité, taille, cadence, rotation et vitesse sont "
+            "alors ignorés.")
+        self.copy_check.stateChanged.connect(self._copy_changed)
+        settings.add(self.copy_check)
+        self.copy_note = QLabel("")
+        self.copy_note.setObjectName("Faint")
+        self.copy_note.setWordWrap(True)
+        self.copy_note.setVisible(False)
+        settings.add(self.copy_note)
         column.addWidget(settings)
 
         output = widgets.Card(padding=12, spacing=6)
@@ -410,6 +430,8 @@ class VideoPage(QWidget):
         output.add_layout(output_row)
 
         self.compare_bars = widgets.CompareBars()
+        self.compare_bars.setToolTip(
+            "Estimation affinée par un court encodage après chaque réglage.")
         output.add(self.compare_bars)
 
         self.convert_button = widgets.NeonButton("Convertir la vidéo",
@@ -508,6 +530,8 @@ class VideoPage(QWidget):
                 codec, str(video_format.default_audio_bitrate).rstrip("k"))
         summary = "Page Vidéo · CRF %d · %s · %s" % (
             settings.crf, self.speed_combo.currentText(), audio_label)
+        if self.copy_check.isChecked():
+            summary += " · copie rapide réservée au fichier seul"
         return batch.BatchTemplate("video", self._format_key, summary, settings)
 
     def _settings(self):
@@ -528,7 +552,8 @@ class VideoPage(QWidget):
             speed_factor=float(self.speed_factor_combo.currentData() or 1.0),
             start=float(self.start_spin.value()),
             end=end,
-            audio_mode=audio_mode, audio_bitrate=audio_bitrate)
+            audio_mode=audio_mode, audio_bitrate=audio_bitrate,
+            copy=self.copy_check.isChecked())
 
     def _update_size_result(self):
         if not self._info:
@@ -599,17 +624,116 @@ class VideoPage(QWidget):
         self.crf_value.setText("CRF %d" % value)
         self._settings_changed()
 
+    def _copy_possible(self):
+        if not self._info:
+            return False
+        return engine.copy_available(
+            self._info, self._format_key, engine.VideoSettings(copy=True))
+
+    def _copy_changed(self, _state=None):
+        if self._loading:
+            return
+        if self.copy_check.isChecked():
+            if not self._copy_possible():
+                self._loading = True
+                self.copy_check.setChecked(False)
+                self._loading = False
+                self._settings_changed()
+                return
+            # Les transformations ne s'appliquent pas à une copie de flux :
+            # on revient aux réglages neutres pour éviter toute ambiguïté.
+            widgets_to_reset = (self.size_combo, self.fps_combo,
+                                self.angle_combo, self.speed_factor_combo,
+                                self.fill_check)
+            self._loading = True
+            for widget in widgets_to_reset:
+                widget.blockSignals(True)
+            self.size_combo.setCurrentIndex(0)
+            self.fps_combo.setCurrentIndex(0)
+            self.angle_combo.setCurrentIndex(0)
+            self.speed_factor_combo.setCurrentIndex(
+                max(0, self.speed_factor_combo.findData(1.0)))
+            self.fill_check.setChecked(False)
+            for widget in widgets_to_reset:
+                widget.blockSignals(False)
+            self._loading = False
+            self._size_mode_changed()
+        self._refresh_audio_combo()
+        self._update_size_result()
+        self._refresh_controls()
+        self._settings_changed()
+
+    def _update_copy_controls(self):
+        active = self.copy_check.isChecked()
+        self.copy_note.setVisible(active)
+        if not active:
+            return
+        video_format = formats.get_format(self._format_key)
+        if (self._info and self._info.has_audio
+                and not engine.audio_copy_supported(self._info, video_format)):
+            message = ("La piste audio %s n'est pas acceptée par %s : elle "
+                       "sera supprimée." % (self._info.audio_codec,
+                                            video_format.label))
+        else:
+            message = ("Flux copiés sans réencodage : qualité intacte et "
+                       "conversion quasi instantanée. La découpe est alignée "
+                       "sur les images clés.")
+        self.copy_note.setText(message)
+
     def _settings_changed(self, *_args):
         if not self._info or self._busy:
             return
         info = self._info
+        self._estimate_token += 1
         if not info.duration:
+            self._estimate_timer.stop()
             self._estimate = None
             self._update_compare()
             return
         settings = self._settings()
         self._estimate = engine.estimate_size(info, self._format_key, settings)
         self._update_compare()
+        if self._shutting_down or settings.copy:
+            self._estimate_timer.stop()
+        else:
+            self._estimate_timer.start()
+
+    def _start_estimate(self):
+        if (not self._info or self._busy or self._shutting_down
+                or not self._info.duration):
+            return
+        if (self._estimate_worker is not None
+                and self._estimate_worker.isRunning()):
+            self._estimate_pending = True
+            return
+        self._estimate_token += 1
+        token = self._estimate_token
+        worker = VideoEstimateWorker(
+            self._info, self._format_key, self._settings(), token, parent=self)
+        worker.done.connect(self._estimate_ready)
+        worker.failed.connect(self._estimate_failed)
+        worker.finished.connect(
+            lambda worker=worker: self._estimate_finished(worker))
+        self._estimate_worker = worker
+        worker.start()
+
+    def _estimate_ready(self, token, size):
+        if token != self._estimate_token:
+            return
+        self._estimate = size
+        self._update_compare()
+
+    def _estimate_finished(self, worker):
+        if worker is not self._estimate_worker:
+            return
+        if self._estimate_pending and not self._shutting_down:
+            self._estimate_pending = False
+            self._start_estimate()
+
+    def _estimate_failed(self, token, _message):
+        # L'estimation heuristique reste affichée : l'échec est sans gravité.
+        if token == self._estimate_token:
+            self._estimate_pending = False
 
     def _set_note(self, text, tint=None):
         self.note.setText(text)
@@ -620,17 +744,22 @@ class VideoPage(QWidget):
     def _refresh_controls(self):
         busy = self._busy
         has_source = self._info is not None
-        custom = has_source and not busy and self._size_mode() == "custom"
+        copy_checked = self.copy_check.isChecked()
+        transforms = has_source and not busy and not copy_checked
+        custom = transforms and self._size_mode() == "custom"
         for spin in (self.width_spin, self.height_spin):
             spin.setEnabled(custom)
         self.lock_ratio.setEnabled(custom)
         for widget in (self.size_combo, self.speed_combo, self.fps_combo,
                        self.angle_combo, self.speed_factor_combo):
-            widget.setEnabled(has_source and not busy)
-        self.crf_slider.setEnabled(has_source and not busy)
-        self.fill_check.setEnabled(has_source and not busy)
+            widget.setEnabled(transforms)
+        self.crf_slider.setEnabled(transforms)
+        self.fill_check.setEnabled(transforms)
+        self.copy_check.setEnabled(has_source and not busy
+                                   and self._copy_possible())
         self.audio_combo.setEnabled(has_source and not busy
                                     and self._info.has_audio)
+        self._update_copy_controls()
         self.browse_output.setEnabled(not busy)
         self.output_edit.setEnabled(not busy)
         has_duration = has_source and bool(self._info.duration)
@@ -641,14 +770,35 @@ class VideoPage(QWidget):
         self.start_here.setEnabled(has_duration and not busy)
         self.end_here.setEnabled(has_duration and not busy)
         for card in self._format_cards.values():
-            card.setEnabled(not busy and engine.format_supported(
-                card.format.key))
+            supported = (not self._encoders_checked
+                         or engine.format_supported(card.format.key))
+            card.setEnabled(not busy and supported)
         self.convert_button.setEnabled(
             not busy and has_source and bool(self.output_edit.text().strip()))
         self.convert_button.setText("Conversion…" if busy
                                     else "Convertir la vidéo")
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
+
+    def _check_encoders(self):
+        """Vérifie une seule fois les encodeurs disponibles dans ffmpeg.
+
+        Le test lance ffmpeg : on le diffère jusqu'à l'affichage de la page
+        pour ne pas ralentir le démarrage sur les pages Audio et Image.
+        """
+        if self._encoders_checked:
+            return
+        self._encoders_checked = True
+        for card in self._format_cards.values():
+            if not engine.format_supported(card.format.key):
+                card.setToolTip("%s n'est pas disponible dans le ffmpeg "
+                                "installé." % card.format.label)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._encoders_checked:
+            self._check_encoders()
+            self._refresh_controls()
 
     def _update_format_hint(self):
         video_format = formats.get_format(self._format_key)
@@ -668,6 +818,10 @@ class VideoPage(QWidget):
         self.crf_slider.blockSignals(False)
         self.crf_value.setText("CRF %d" % self.crf_slider.value())
         self._update_format_hint()
+        if self.copy_check.isChecked() and not self._copy_possible():
+            self._loading = True
+            self.copy_check.setChecked(False)
+            self._loading = False
         self._refresh_audio_combo()
         self._sync_auto_output()
         self._update_size_result()
@@ -686,25 +840,39 @@ class VideoPage(QWidget):
             self.audio_combo.addItem("Aucune piste audio", ("none", None))
             self.audio_combo.blockSignals(False)
             return
-        codec = "Opus" if video_format.audio_codec == "libopus" else "AAC"
-        for bitrate in video_format.audio_bitrates:
-            self.audio_combo.addItem("%s %s kb/s" % (codec, bitrate[:-1]),
-                                     ("auto", bitrate))
-        if (self._info is not None
-                and engine.audio_copy_supported(self._info, video_format)
-                and abs(speed_factor - 1.0) < 1e-6):
-            self.audio_combo.addItem("Copier la piste source", ("copy", None))
-        self.audio_combo.addItem("Sans audio", ("none", None))
+        copy_mode = self.copy_check.isChecked()
+        if copy_mode:
+            if (self._info is not None
+                    and engine.audio_copy_supported(self._info, video_format)):
+                self.audio_combo.addItem("Copier la piste source",
+                                         ("copy", None))
+            self.audio_combo.addItem("Sans audio", ("none", None))
+        else:
+            codec = ("Opus" if video_format.audio_codec == "libopus"
+                     else "AAC")
+            for bitrate in video_format.audio_bitrates:
+                self.audio_combo.addItem("%s %s kb/s" % (codec, bitrate[:-1]),
+                                         ("auto", bitrate))
+            if (self._info is not None
+                    and engine.audio_copy_supported(self._info, video_format)
+                    and abs(speed_factor - 1.0) < 1e-6):
+                self.audio_combo.addItem("Copier la piste source",
+                                         ("copy", None))
+            self.audio_combo.addItem("Sans audio", ("none", None))
         target = video_format.default_audio_bitrate
         index = -1
         if previous and previous[0] == "copy":
             index = self._audio_index("copy")
         if index < 0 and previous and previous[0] == "none":
             index = self._audio_index("none")
+        if copy_mode and index < 0:
+            index = self._audio_index("copy")
         if index < 0 and previous_bitrate:
             index = self._audio_index("auto", previous_bitrate)
         if index < 0:
             index = self._audio_index("auto", target)
+        if index < 0:
+            index = 0
         self.audio_combo.setCurrentIndex(max(0, index))
         self.audio_combo.blockSignals(False)
 
@@ -732,6 +900,7 @@ class VideoPage(QWidget):
     def load_source(self, path):
         if self._busy:
             return
+        self._check_encoders()
         path = os.fspath(path)
         if not formats.is_supported_input(path):
             self._set_note("Extension non vidéo : %s"
@@ -739,6 +908,11 @@ class VideoPage(QWidget):
                            theme.COLORS["amber"])
             return
         self._pending_path = os.path.abspath(path)
+        self._estimate_timer.stop()
+        self._estimate_token += 1
+        if self._estimate_worker is not None \
+                and self._estimate_worker.isRunning():
+            self._estimate_worker.cancel()
         if self._describe_worker is not None:
             try:
                 self._describe_worker.done.disconnect()
@@ -759,6 +933,9 @@ class VideoPage(QWidget):
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)
         self._info = info
+        self._loading = True
+        self.copy_check.setChecked(False)
+        self._loading = False
         self.source_card.set_source(info)
         self.source_stack.setCurrentWidget(self.source_card)
 
@@ -803,8 +980,7 @@ class VideoPage(QWidget):
         self._preview_start()
         if not info.duration:
             self._estimate = None
-            self.after_label.setText("durée inconnue")
-            self.delta_pill.setText("—")
+            self.delta_pill.setText("durée inconnue")
             self.delta_pill.set_tint(theme.COLORS["text_faint"])
             self.compare_bars.set_sizes(info.size, None, approximate=True)
 
@@ -963,7 +1139,6 @@ class VideoPage(QWidget):
         before = self._info.size
         after = self._estimate
         if not self._info.duration and not self._estimate:
-            self.after_label.setText("durée inconnue")
             self.compare_bars.set_sizes(before, None, approximate=True)
             self.delta_pill.setText("—")
             self.delta_pill.set_tint(theme.COLORS["text_faint"])
@@ -1000,6 +1175,11 @@ class VideoPage(QWidget):
                             "du %s." % (extension, video_format.label))
         self._busy = True
         self._thumb_timer.stop()
+        self._estimate_timer.stop()
+        self._estimate_token += 1
+        if self._estimate_worker is not None \
+                and self._estimate_worker.isRunning():
+            self._estimate_worker.cancel()
         self.progress.set_indeterminate(not bool(self._info.duration))
         self.progress.set_value(0)
         self._refresh_controls()
@@ -1012,8 +1192,9 @@ class VideoPage(QWidget):
         self._convert_worker.failed.connect(self._on_failed)
         self._convert_worker.cancelled.connect(self._on_cancelled)
         self._convert_worker.start()
-        self._set_note("Encodage %s…%s"
-                       % (video_format.label,
+        action = "Copie des flux" if self.copy_check.isChecked() else "Encodage"
+        self._set_note("%s %s…%s"
+                       % (action, video_format.label,
                           " · " + " · ".join(warnings) if warnings else ""),
                        theme.COLORS["amber"] if warnings else None)
 
@@ -1029,9 +1210,11 @@ class VideoPage(QWidget):
         self._update_compare()
         duration_label = (engine.format_duration(result["duration"])
                           if result["duration"] else "durée inconnue")
-        self.status.setText("Terminé — %s · %d × %d px · %s · %s"
-                            % (result["format"].label, result["width"],
-                               result["height"], duration_label,
+        self.status.setText("Terminé — %s%s · %d × %d px · %s · %s"
+                            % (result["format"].label,
+                               " (copie)" if result["copy"] else "",
+                               result["width"], result["height"],
+                               duration_label,
                                widgets.human_size(result["size"])))
         delta = image_engine.delta_label(result["source_size"],
                                          result["size"])
@@ -1072,9 +1255,13 @@ class VideoPage(QWidget):
         self._shutting_down = True
         if self._convert_worker is not None and self._convert_worker.isRunning():
             self._convert_worker.cancel()
+        if (self._estimate_worker is not None
+                and self._estimate_worker.isRunning()):
+            self._estimate_worker.cancel()
         self._thumb_timer.stop()
+        self._estimate_timer.stop()
         for worker in (self._describe_worker, self._thumb_worker,
-                       self._convert_worker):
+                       self._estimate_worker, self._convert_worker):
             if worker is not None and worker.isRunning():
                 worker.wait()
 

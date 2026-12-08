@@ -11,8 +11,11 @@ import io
 import math
 import os
 import tempfile
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
+from importlib.util import find_spec
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -20,19 +23,56 @@ from ..cancellation import Cancelled, is_cancelled
 from ..paths import same_path
 from . import formats
 
-try:  # HEIC / HEIF (photos Apple)
-    import pillow_heif
+# HEIC/HEIF et RAW sont des dépendances facultatives, et l'import de rawpy
+# est coûteux : on ne les charge qu'au premier fichier concerné.
+pillow_heif = None
+_heif_spec = None
+_heif_registered = None
+rawpy = None
+_rawpy_loaded = None
 
-    pillow_heif.register_heif_opener()
-    HEIF_AVAILABLE = True
-except Exception:  # noqa: BLE001 - dépendance facultative
-    pillow_heif = None
-    HEIF_AVAILABLE = False
 
-try:  # RAW d'appareil photo (CR2, NEF, ARW, DNG, RAW…)
-    import rawpy
-except Exception:  # noqa: BLE001 - dépendance facultative
-    rawpy = None
+def heif_available():
+    """Vrai si pillow-heif est installé (sans l'importer)."""
+    global _heif_spec
+    if _heif_spec is None:
+        try:
+            _heif_spec = find_spec("pillow_heif") is not None
+        except (ImportError, ValueError):
+            _heif_spec = False
+    return _heif_spec
+
+
+def _ensure_heif():
+    """Importe et enregistre pillow-heif à la première utilisation."""
+    global pillow_heif, _heif_registered
+    if _heif_registered is None:
+        if not heif_available():
+            _heif_registered = False
+        else:
+            try:
+                import pillow_heif as module
+
+                module.register_heif_opener()
+                pillow_heif = module
+                _heif_registered = True
+            except Exception:  # noqa: BLE001 - dépendance facultative
+                _heif_registered = False
+    return _heif_registered
+
+
+def raw_available():
+    """Vrai si rawpy est utilisable (import paresseux, mis en cache)."""
+    global rawpy, _rawpy_loaded
+    if _rawpy_loaded is None:
+        try:
+            import rawpy as module
+
+            rawpy = module
+            _rawpy_loaded = True
+        except Exception:  # noqa: BLE001 - dépendance facultative
+            _rawpy_loaded = False
+    return _rawpy_loaded
 
 #: Limite de sécurité pour les aperçus (bords les plus longs).
 PREVIEW_MAX_SIDE = 1600
@@ -114,7 +154,7 @@ def is_raw(path):
 def output_supported(key):
     """Vrai si Pillow sait réellement encoder ce format."""
     if key == "heic":
-        return HEIF_AVAILABLE
+        return heif_available()
     try:
         from PIL import features
     except ImportError:  # pragma: no cover - Pillow est une dépendance dure
@@ -164,6 +204,93 @@ def _has_alpha(image):
         image.mode in ("P", "L", "RGB") and "transparency" in image.info)
 
 
+#: Budget approximatif du cache d'images décodées (pixels source cumulés).
+CACHE_MAX_PIXELS = 64_000_000
+#: Nombre maximal d'images conservées dans le cache.
+CACHE_MAX_ENTRIES = 8
+
+
+class _DecodedCache:
+    """Cache LRU d'images décodées, sûr entre les fils de travail.
+
+    Une même image est souvent lue plusieurs fois (aperçu, estimation,
+    conversion) ; la garder évite de redécoder les pixels.  Le budget est
+    volontairement modeste pour ne pas concurrencer les conversions.
+    """
+
+    def __init__(self):
+        self._items = OrderedDict()
+        self._pixels = 0
+        self._lock = threading.Lock()
+        self._key_locks = {}
+        self._hits = 0
+        self._misses = 0
+
+    @staticmethod
+    def key(path):
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return None
+        return (os.path.abspath(path), stat.st_mtime_ns, stat.st_size)
+
+    def lock_for(self, path):
+        """Verrou par fichier : un seul décodage simultané de la même image."""
+        with self._lock:
+            return self._key_locks.setdefault(os.path.abspath(path),
+                                              threading.Lock())
+
+    def get(self, key):
+        with self._lock:
+            loaded = self._items.get(key)
+            if loaded is None:
+                self._misses += 1
+                return None
+            self._items.move_to_end(key)
+            self._hits += 1
+            return loaded
+
+    def put(self, key, loaded):
+        pixels = loaded.image.width * loaded.image.height
+        if pixels > CACHE_MAX_PIXELS:
+            return
+        with self._lock:
+            if key in self._items:
+                self._pixels -= (self._items[key].image.width
+                                 * self._items[key].image.height)
+                del self._items[key]
+            self._items[key] = loaded
+            self._pixels += pixels
+            while (len(self._items) > CACHE_MAX_ENTRIES
+                   or self._pixels > CACHE_MAX_PIXELS):
+                _, evicted = self._items.popitem(last=False)
+                self._pixels -= evicted.image.width * evicted.image.height
+
+    def clear(self):
+        with self._lock:
+            self._items.clear()
+            self._pixels = 0
+            self._key_locks.clear()
+            self._hits = self._misses = 0
+
+    def stats(self):
+        with self._lock:
+            return {"entries": len(self._items), "pixels": self._pixels,
+                    "hits": self._hits, "misses": self._misses}
+
+
+_cache = _DecodedCache()
+
+
+def clear_cache():
+    """Vide le cache d'images décodées (tests, fermeture de l'application)."""
+    _cache.clear()
+
+
+def cache_stats():
+    return _cache.stats()
+
+
 def describe(path):
     """Analyse rapide d'une image (sans décoder les pixels)."""
     path = os.fspath(path)
@@ -171,6 +298,10 @@ def describe(path):
         raise ImageError("fichier introuvable : %s" % path)
     if is_raw(path):
         return _describe_raw(path)
+    if os.path.splitext(path)[1].lower() in (".heic", ".heif") \
+            and not _ensure_heif():
+        raise ImageError("HEIC/HEIF non pris en charge : la bibliothèque "
+                         "pillow-heif est absente.")
     try:
         with Image.open(path) as image:
             format_name = formats.label_for_pillow(image.format)
@@ -189,7 +320,7 @@ def describe(path):
             icc = bool(image.info.get("icc_profile"))
     except UnidentifiedImageError as error:
         extension = os.path.splitext(path)[1].lower()
-        if extension in (".heic", ".heif") and not HEIF_AVAILABLE:
+        if extension in (".heic", ".heif") and not _ensure_heif():
             raise ImageError("HEIC/HEIF non pris en charge : la bibliothèque "
                              "pillow-heif est absente.") from error
         raise ImageError("format d'image non reconnu : %s"
@@ -236,7 +367,7 @@ def describe(path):
 
 
 def _describe_raw(path):
-    if rawpy is None:
+    if not raw_available():
         raise ImageError("décodage RAW indisponible : la bibliothèque rawpy "
                          "est absente.")
     try:
@@ -271,7 +402,7 @@ class LoadedImage:
 
 
 def _load_raw(path):
-    if rawpy is None:
+    if not raw_available():
         raise ImageError("décodage RAW indisponible : la bibliothèque rawpy "
                          "est absente.")
     try:
@@ -293,15 +424,52 @@ def _load_raw(path):
         warnings=["fichier RAW décodé par LibRaw (réglages de l'appareil)"])
 
 
-def load(path):
-    """Décode l'image, applique l'orientation EXIF et normalise le mode."""
+def load(path, use_cache=True):
+    """Décode l'image, applique l'orientation EXIF et normalise le mode.
+
+    Avec ``use_cache`` (par défaut), le résultat est conservé en mémoire pour
+    les lectures suivantes de la même version du fichier.  L'image renvoyée
+    doit être considérée comme en lecture seule.
+    """
+    path = os.fspath(path)
+    if not use_cache:
+        return _load_uncached(path)
+    key = _cache.key(path)
+    if key is None:
+        return _load_uncached(path)
+    cached = _cache.get(key)
+    if cached is not None:
+        return LoadedImage(image=cached.image, icc_profile=cached.icc_profile,
+                           frames=cached.frames,
+                           warnings=list(cached.warnings))
+    # Le verrou évite que plusieurs fils décodent la même image en parallèle.
+    with _cache.lock_for(path):
+        cached = _cache.get(key)
+        if cached is not None:
+            return LoadedImage(image=cached.image,
+                               icc_profile=cached.icc_profile,
+                               frames=cached.frames,
+                               warnings=list(cached.warnings))
+        loaded = _load_uncached(path)
+        _cache.put(key, loaded)
+        return LoadedImage(image=loaded.image, icc_profile=loaded.icc_profile,
+                           frames=loaded.frames,
+                           warnings=list(loaded.warnings))
+
+
+def _load_uncached(path):
+    """Décodage réel, sans passer par le cache."""
     if is_raw(path):
         return _load_raw(path)
+    if os.path.splitext(path)[1].lower() in (".heic", ".heif") \
+            and not _ensure_heif():
+        raise ImageError("HEIC/HEIF non pris en charge : la bibliothèque "
+                         "pillow-heif est absente.")
     try:
         source = Image.open(path)
     except UnidentifiedImageError as error:
         extension = os.path.splitext(path)[1].lower()
-        if extension in (".heic", ".heif") and not HEIF_AVAILABLE:
+        if extension in (".heic", ".heif") and not _ensure_heif():
             raise ImageError("HEIC/HEIF non pris en charge : la bibliothèque "
                              "pillow-heif est absente.") from error
         raise ImageError("format d'image non reconnu : %s"
@@ -459,6 +627,9 @@ def encode(image, format_key, quality=85, icc_profile=None,
            background="#FFFFFF"):
     """Encode l'image en mémoire et retourne les octets du fichier."""
     image_format = formats.get_format(format_key)
+    if image_format.key == "heic" and not _ensure_heif():
+        raise ImageError("encodage HEIC impossible : la bibliothèque "
+                         "pillow-heif est absente.")
     prepared = _prepare_for_format(image, image_format, background)
     buffer = io.BytesIO()
     params = {}
@@ -486,9 +657,10 @@ def encode(image, format_key, quality=85, icc_profile=None,
     return buffer.getvalue()
 
 
-def render(path, settings, format_key, quality=None, icc_profile=None):
+def render(path, settings, format_key, quality=None, icc_profile=None,
+           use_cache=True):
     """Décode, transforme et encode ; renvoie ``(octets, largeur, hauteur)``."""
-    loaded = load(path)
+    loaded = load(path, use_cache=use_cache)
     image = apply_transform(loaded.image, settings)
     data = encode(image, format_key,
                   quality if quality is not None else settings.quality,
@@ -500,7 +672,8 @@ def render(path, settings, format_key, quality=None, icc_profile=None):
 PREVIEW_ENCODED_FORMATS = ("jpeg", "webp", "png")
 
 
-def preview(path, settings, max_side=PREVIEW_MAX_SIDE, format_key=None):
+def preview(path, settings, max_side=PREVIEW_MAX_SIDE, format_key=None,
+            use_cache=True):
     """Aperçu graphique de la transformation.
 
     L'aperçu est encodé dans le format cible (JPEG, WebP ou PNG) afin de
@@ -509,7 +682,7 @@ def preview(path, settings, max_side=PREVIEW_MAX_SIDE, format_key=None):
     à simuler l'aplatissement de la transparence.  Retourne ``(octets,
     largeur, hauteur, avertissements)``.
     """
-    loaded = load(path)
+    loaded = load(path, use_cache=use_cache)
     image = apply_transform(loaded.image, settings)
     output_width, output_height = image.size
     if max(image.size) > max_side:
@@ -540,7 +713,7 @@ def _png_bytes(image, max_side):
 
 def _raw_embedded_thumbnail(path):
     """Vignette JPEG/bitmap déjà présente dans un RAW (rapide)."""
-    if rawpy is None:
+    if not raw_available():
         return None
     try:
         with rawpy.imread(path) as raw:
@@ -566,7 +739,7 @@ def _raw_embedded_thumbnail(path):
     return image
 
 
-def source_preview(path, max_side=PREVIEW_MAX_SIDE):
+def source_preview(path, max_side=PREVIEW_MAX_SIDE, use_cache=True):
     """Aperçu de l'image d'origine, sans transformation ni compression.
 
     Pour un RAW, la vignette embarquée est utilisée quand elle existe : c'est
@@ -581,18 +754,20 @@ def source_preview(path, max_side=PREVIEW_MAX_SIDE):
         if image is not None and max(image.size) >= minimum:
             data, width, height = _png_bytes(image, max_side)
             return data, width, height, []
-    loaded = load(path)
+    loaded = load(path, use_cache=use_cache)
     data, width, height = _png_bytes(loaded.image, max_side)
     return data, width, height, loaded.warnings
 
 
-def estimate(path, settings, format_key):
+def estimate(path, settings, format_key, use_cache=True):
     """Poids estimé du fichier final, sans écrire sur le disque."""
-    data, width, height, _warnings = render(path, settings, format_key)
+    data, width, height, _warnings = render(path, settings, format_key,
+                                            use_cache=use_cache)
     return len(data), width, height
 
 
-def convert(source, dest, format_key, settings, progress=None, cancel=None):
+def convert(source, dest, format_key, settings, progress=None, cancel=None,
+            use_cache=True):
     """Convertit ``source`` vers ``dest`` et retourne un compte rendu."""
     source = os.fspath(source)
     dest = os.fspath(dest)
@@ -610,7 +785,7 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
     started = time.time()
     source_size = os.path.getsize(source)
     _report(progress, 0.05, "lecture de l'image…")
-    loaded = load(source)
+    loaded = load(source, use_cache=use_cache)
     if is_cancelled(cancel):
         raise Cancelled()
     _report(progress, 0.3, "application des transformations…")

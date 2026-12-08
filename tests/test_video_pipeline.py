@@ -119,6 +119,22 @@ class VideoTestCase(unittest.TestCase):
                            engine.VideoSettings(width=8000, height=8000))
         self.assertFalse(os.path.exists(destination))
 
+    def test_estimation_par_echantillon(self):
+        info = engine.describe(self.sample)
+        settings = engine.VideoSettings(crf=28, speed="fast", width=160,
+                                        height=120)
+        destination = self.path("estimation.mp4")
+        result = engine.convert(self.sample, destination, "mp4", settings)
+        estimated = engine.estimate_sample(info, "mp4", settings)
+        self.assertAlmostEqual(estimated / result["size"], 1.0, delta=0.15)
+
+    def test_estimation_echantillon_copie(self):
+        info = engine.describe(self.sample)
+        settings = engine.VideoSettings(copy=True, audio_mode="copy")
+        self.assertEqual(
+            engine.estimate_sample(info, "mp4", settings),
+            engine.estimate_size(info, "mp4", settings))
+
     def test_estimation_varie_avec_la_qualite(self):
         info = engine.describe(self.sample)
         low = engine.estimate_size(info, "mp4", engine.VideoSettings(
@@ -193,6 +209,72 @@ class VideoTestCase(unittest.TestCase):
                         .endswith("source-converti.mp4"))
         self.assertTrue(engine.default_output_path(renamed, "webm")
                         .endswith("source.webm"))
+
+    def test_commande_copie_flux(self):
+        info = engine.describe(self.sample)
+        settings = engine.VideoSettings(copy=True, audio_mode="copy")
+        command = engine.build_command(info, self.path("x.mp4"), "mp4",
+                                       settings)
+        joined = " ".join(command)
+        self.assertIn("-c copy", joined)
+        self.assertIn("-movflags +faststart", joined)
+        self.assertNotIn("-crf", joined)
+        self.assertNotIn("-vf", joined)
+        self.assertTrue(engine.copy_compatible(info, "mp4", settings))
+
+    def test_copie_refusee_si_transformation(self):
+        info = engine.describe(self.sample)
+        settings = engine.VideoSettings(copy=True, width=160, height=120)
+        self.assertFalse(engine.copy_available(info, "mp4", settings))
+        self.assertFalse(engine.copy_compatible(info, "mp4", settings))
+        settings = engine.VideoSettings(copy=True, rotation=90)
+        self.assertFalse(engine.copy_available(info, "mp4", settings))
+        settings = engine.VideoSettings(copy=True, speed_factor=2.0)
+        self.assertFalse(engine.copy_available(info, "mp4", settings))
+
+    def test_copie_refusee_codec_incompatible(self):
+        info = engine.describe(self.sample)
+        settings = engine.VideoSettings(copy=True, audio_mode="copy")
+        self.assertFalse(engine.copy_available(info, "webm", settings))
+        destination = self.path("copie.webm")
+        with self.assertRaises(engine.VideoError):
+            engine.convert(self.sample, destination, "webm", settings)
+        self.assertFalse(os.path.exists(destination))
+
+    def test_estimation_copie(self):
+        info = engine.describe(self.sample)
+        size = engine.estimate_size(
+            info, "mp4", engine.VideoSettings(copy=True, audio_mode="copy"))
+        self.assertAlmostEqual(size / info.size, 1.0, delta=0.1)
+
+    def test_conversion_copie_flux(self):
+        destination = self.path("copie.mkv")
+        settings = engine.VideoSettings(copy=True, audio_mode="copy")
+        result = engine.convert(self.sample, destination, "mkv", settings)
+        self.assertTrue(result["copy"])
+        self.assertTrue(os.path.isfile(destination))
+        output = engine.describe(destination)
+        self.assertEqual((output.width, output.height), (320, 240))
+        self.assertAlmostEqual(output.duration, 2.0, delta=0.3)
+        self.assertTrue(output.has_audio)
+
+    def test_conversion_copie_sans_audio(self):
+        destination = self.path("copie-muet.mp4")
+        settings = engine.VideoSettings(copy=True, audio_mode="none")
+        engine.convert(self.sample, destination, "mp4", settings)
+        self.assertFalse(engine.describe(destination).has_audio)
+
+    def test_cli_copie(self):
+        destination = self.path("cli-copie.mkv")
+        code = cli.main(["--video", self.sample, "--copy", "-f", "mkv",
+                         "-o", destination, "--force", "--quiet"])
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.isfile(destination))
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            code = cli.main(["--video", self.sample, "--copy", "-f", "webm",
+                             "-o", self.path("cli-copie.webm"), "--force"])
+        self.assertEqual(code, 2)
+        self.assertIn("incompatible", error.getvalue())
 
     def test_copie_audio_selon_conteneur(self):
         info = engine.describe(self.sample)

@@ -145,6 +145,11 @@ def run_ffmpeg(command, *, label="encodage", duration=None, on_progress=None,
                 pass
             process.wait()
         reader.join(timeout=2)
+        if process.stderr is not None:
+            try:
+                process.stderr.close()
+            except OSError:
+                pass
         if watcher is not None:
             watcher.join(timeout=1)
 
@@ -184,6 +189,7 @@ def _candidate_dirs():
 
 
 _working_cache = {}
+_version_cache = {}
 
 
 def _works(binary):
@@ -192,10 +198,17 @@ def _works(binary):
         return _working_cache[binary]
     try:
         completed = subprocess.run(
-            [binary, "-version"], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=8,
+            [binary, "-version"], capture_output=True, text=True, timeout=8,
             **hidden_window_kwargs())
         result = completed.returncode == 0
+        # Le test de disponibilité fournit déjà la version : inutile de
+        # relancer ffmpeg pour l'afficher dans l'interface.
+        if result and os.path.basename(binary).lower().startswith("ffmpeg"):
+            first = (completed.stdout or "").splitlines()
+            pretty = (first[0].replace("ffmpeg version", "").strip().split(" ")[0]
+                      if first else "")
+            if pretty:
+                _version_cache[binary] = pretty
     except (OSError, subprocess.SubprocessError):
         result = False
     _working_cache[binary] = result
@@ -239,9 +252,6 @@ def require_ffmpeg():
             "encoder dans ce format. Installe-le (paquet ffmpeg) ou place un "
             "binaire valide à côté du programme.")
     return binary
-
-
-_version_cache = {}
 
 
 def version(binary=None):

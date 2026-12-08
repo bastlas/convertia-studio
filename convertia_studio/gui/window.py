@@ -212,6 +212,7 @@ class MainWindow(QMainWindow):
             self._batch_dialog.shutdown()
         for page in (self.audio_page, self.image_page, self.video_page):
             page.shutdown()
+        image_engine.clear_cache()
 
     def closeEvent(self, event):
         self.shutdown()

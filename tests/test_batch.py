@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -154,6 +155,89 @@ class TestBatchPlan(unittest.TestCase):
                                 settings=image_engine.ImageSettings(),
                                 cancel=token)
         self.assertFalse(os.path.exists(entries[0].destination))
+
+    def _execution_entries(self, names=("a", "b")):
+        return [batch.BatchEntry(kind="image", source=name,
+                                 destination=name + ".webp",
+                                 format_key="webp")
+                for name in names]
+
+    def test_execution_parallele(self):
+        entries = self._execution_entries(("a", "b"))
+        barrier = threading.Barrier(2)
+
+        def fake(entry, settings, progress=None, cancel=None,
+                 image_cache=False):
+            barrier.wait(timeout=5)
+            return {"size": 1}
+
+        with mock.patch.object(batch, "convert_entry", side_effect=fake):
+            report = batch.run_entries(entries, {}, concurrency=2)
+        self.assertEqual(report.converted, 2)
+        self.assertEqual(report.failed, 0)
+        self.assertEqual(report.remaining, 0)
+        self.assertFalse(report.cancelled)
+
+    def test_echec_isole(self):
+        entries = self._execution_entries(("ok", "bad"))
+
+        def fake(entry, settings, progress=None, cancel=None,
+                 image_cache=False):
+            if entry.name == "bad":
+                raise ValueError("échec simulé")
+            return {"size": 1}
+
+        failures = []
+        with mock.patch.object(batch, "convert_entry", side_effect=fake):
+            report = batch.run_entries(
+                entries, {}, concurrency=2,
+                on_failed=lambda index, message: failures.append(message))
+        self.assertEqual(report.converted, 1)
+        self.assertEqual(report.failed, 1)
+        self.assertEqual(report.remaining, 0)
+        self.assertIn("échec simulé", failures[0])
+
+    def test_cache_images_du_lot(self):
+        source = write_image(os.path.join(self.root, "cache.png"))
+        entries = [
+            batch.BatchEntry(kind="image", source=source,
+                             destination=os.path.join(self.output, "a.jpg"),
+                             format_key="jpeg"),
+            batch.BatchEntry(kind="image", source=source,
+                             destination=os.path.join(self.output, "b.jpg"),
+                             format_key="jpeg"),
+        ]
+        image_engine.clear_cache()
+        self.addCleanup(image_engine.clear_cache)
+        with mock.patch.object(image_engine, "_load_uncached",
+                               wraps=image_engine._load_uncached) as spy:
+            report = batch.run_entries(
+                entries,
+                {"image": image_engine.ImageSettings(quality=70)},
+                concurrency=1, image_cache=True)
+        self.assertEqual(report.converted, 2)
+        self.assertEqual(spy.call_count, 1)
+        self.assertTrue(os.path.isfile(entries[0].destination))
+        self.assertTrue(os.path.isfile(entries[1].destination))
+
+    def test_annulation_du_lot(self):
+        from convertia_studio.cancellation import CancelToken
+
+        entries = self._execution_entries(("a", "b", "c"))
+        token = CancelToken()
+        token.cancel()
+
+        def fake(entry, settings, progress=None, cancel=None,
+                 image_cache=False):
+            raise AssertionError("aucune conversion ne doit démarrer")
+
+        with mock.patch.object(batch, "convert_entry", side_effect=fake):
+            report = batch.run_entries(entries, {}, concurrency=2,
+                                       cancel=token)
+        self.assertEqual(report.converted, 0)
+        self.assertEqual(report.failed, 0)
+        self.assertEqual(report.remaining, 3)
+        self.assertTrue(report.cancelled)
 
     def test_format_extension(self):
         self.assertEqual(batch.format_extension("image", "webp"), ".webp")

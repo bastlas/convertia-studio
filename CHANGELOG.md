@@ -1,5 +1,30 @@
 # Journal des versions
 
+## 2.4.0 — 8 décembre 2026
+
+Performance et confort (lot 2) :
+
+- **copie de flux vidéo** (remux) : une case « Copie rapide — sans
+  réencodage » et l'option `--copy` copient les pistes telles quelles quand le
+  codec source est accepté par le conteneur cible. Conversion quasi
+  instantanée, qualité intacte, découpe alignée sur les images clés ; les
+  transformations (taille, cadence, rotation, vitesse) sont désactivées et
+  l'audio est supprimé si le conteneur ne l'accepte pas ;
+- **traitement par lot en parallèle** : 1 à 8 fichiers à la fois (2 par
+  défaut), progression agrégée et annulation toujours immédiate ;
+- **cache d'images décodées** : l'aperçu, l'estimation et la conversion d'une
+  même image ne la décodent plus qu'une fois ; cache LRU borné en mémoire,
+  verrou par fichier pour les conversions simultanées ;
+- **estimation vidéo affinée** : après chaque réglage, un court encodage
+  d'échantillon (moins de 3 s) mesure le vrai poids du codec choisi, puis
+  extrapole ; l'estimation heuristique reste affichée en attendant ;
+- **démarrage plus léger** : `rawpy` et `pillow-heif` ne sont chargés qu'au
+  premier fichier concerné, le test des encodeurs vidéo attend l'ouverture de
+  la page Vidéo et la version de ffmpeg est réutilisée après la détection ;
+- correction d'un accès à un libellé inexistant pour les vidéos sans durée
+  connue, et fermeture propre des tuyaux ffmpeg (plus d'avertissement de
+  ressource).
+
 ## 2.3.2 — 7 décembre 2026
 
 Robustesse (lot 1) :

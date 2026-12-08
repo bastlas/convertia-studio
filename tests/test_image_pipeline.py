@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import random
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 from PIL import Image
 
@@ -67,6 +69,73 @@ class TestFormats(unittest.TestCase):
         self.assertTrue(engine.output_supported("png"))
         self.assertEqual(engine.output_supported("avif"), _feature("avif"))
         self.assertEqual(engine.output_supported("webp"), _feature("webp"))
+
+
+class TestCache(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        engine.clear_cache()
+        self.addCleanup(engine.clear_cache)
+
+    def path(self, name):
+        return os.path.join(self._tmp.name, name)
+
+    def test_decodage_unique(self):
+        source = make_image(self.path("source.png"), size=(160, 120))
+        with mock.patch.object(engine, "_load_uncached",
+                               wraps=engine._load_uncached) as spy:
+            first = engine.load(source)
+            second = engine.load(source)
+        self.assertIs(first.image, second.image)
+        self.assertEqual(spy.call_count, 1)
+        stats = engine.cache_stats()
+        self.assertGreaterEqual(stats["hits"], 1)
+        self.assertLessEqual(stats["entries"], engine.CACHE_MAX_ENTRIES)
+
+    def test_cache_invalide_si_fichier_modifie(self):
+        source = make_image(self.path("source.png"), size=(160, 120))
+        engine.load(source)
+        make_image(source, size=(160, 120), color=(220, 30, 30))
+        os.utime(source, (1, 1))
+        with mock.patch.object(engine, "_load_uncached",
+                               wraps=engine._load_uncached) as spy:
+            engine.load(source)
+        self.assertEqual(spy.call_count, 1)
+
+    def test_decodage_simultane_unique(self):
+        source = make_image(self.path("source.png"), size=(160, 120))
+        barrier = threading.Barrier(4)
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                engine.load(source)
+            except Exception as error:  # noqa: BLE001 - remonté au test
+                errors.append(error)
+
+        with mock.patch.object(engine, "_load_uncached",
+                               wraps=engine._load_uncached) as spy:
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=5)
+        self.assertEqual(errors, [])
+        self.assertEqual(spy.call_count, 1)
+
+    def test_conversion_reutilise_le_decodage(self):
+        source = make_image(self.path("source.png"), size=(160, 120))
+        engine.load(source)
+        with mock.patch.object(engine, "_load_uncached",
+                               wraps=engine._load_uncached) as spy:
+            engine.convert(source, self.path("avec.png"), "png",
+                           engine.ImageSettings(), use_cache=True)
+            self.assertEqual(spy.call_count, 0)
+            engine.convert(source, self.path("sans.png"), "png",
+                           engine.ImageSettings(), use_cache=False)
+            self.assertEqual(spy.call_count, 1)
 
 
 class TestDescribe(unittest.TestCase):
@@ -302,7 +371,7 @@ class TestEncodage(unittest.TestCase):
             self.assertEqual(decoded.mode, "RGBA")
 
     def test_raw_invalide(self):
-        if engine.rawpy is None:
+        if not engine.raw_available():
             self.skipTest("rawpy absent")
         fake = self.path("faux.raw")
         with open(fake, "wb") as handle:

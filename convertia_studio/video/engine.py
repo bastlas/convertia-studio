@@ -7,7 +7,7 @@ import os
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .. import ffmpeg_tools
 from ..cancellation import Cancelled, is_cancelled
@@ -88,6 +88,7 @@ class VideoSettings:
     end: float | None = None
     audio_mode: str = "auto"         # auto / copy / none
     audio_bitrate: str | None = None
+    copy: bool = False               # remux sans réencodage
 
     def duration(self, source_duration):
         """Durée produite, en secondes (coupe et vitesse comprises)."""
@@ -365,6 +366,30 @@ def audio_copy_supported(info, fmt):
     return allowed is None or not allowed or info.audio_codec in allowed
 
 
+def copy_available(info, format_key, settings):
+    """Vrai si les flux peuvent être copiés sans réencodage."""
+    fmt = formats.get_format(format_key)
+    allowed = fmt.copy_video_codecs
+    if allowed is not None and info.video_codec not in allowed:
+        return False
+    if settings.width or settings.height or settings.fps:
+        return False
+    if int(settings.rotation or 0) % 360:
+        return False
+    if abs(float(settings.speed_factor or 1.0) - 1.0) > 1e-6:
+        return False
+    return True
+
+
+def copy_compatible(info, format_key, settings):
+    """Vrai si la copie est possible avec l'audio demandé."""
+    if not copy_available(info, format_key, settings):
+        return False
+    if info.has_audio and settings.audio_mode != "none":
+        return audio_copy_supported(info, formats.get_format(format_key))
+    return True
+
+
 def target_size(info, settings):
     """Dimensions exactes du cadre de sortie."""
     if settings.width or settings.height:
@@ -437,6 +462,15 @@ def build_command(info, dest, format_key, settings):
     command += ["-map", "0:v:0"]
     if settings.audio_mode != "none" and info.has_audio:
         command += ["-map", "0:a:0?"]
+    if settings.copy:
+        command += ["-c", "copy"]
+        if settings.audio_mode == "none" or not info.has_audio:
+            command += ["-an"]
+        if fmt.container in ("mp4", "mov"):
+            command += ["-movflags", "+faststart"]
+        command += ["-f", fmt.container, "-progress", "pipe:1", "-nostats",
+                    dest]
+        return command
     filters = _video_filters(info, settings)
     if filters:
         command += ["-vf", ",".join(filters)]
@@ -474,7 +508,22 @@ def build_command(info, dest, format_key, settings):
 
 
 def estimate_size(info, format_key, settings):
-    """Estimation heuristique du poids final (octets)."""
+    """Estimation du poids final (octets), exacte pour une copie de flux."""
+    if settings.copy:
+        duration = settings.duration(info.duration)
+        if not duration and info.duration:
+            duration = info.duration
+        if info.bit_rate and duration:
+            size = info.bit_rate * duration / 8.0
+        elif info.duration and duration:
+            size = info.size * duration / info.duration
+        else:
+            size = info.size
+        if (settings.audio_mode == "none" and info.audio_bitrate
+                and duration):
+            size -= info.audio_bitrate * duration / 8.0
+        return max(0, int(size))
+
     fmt = formats.get_format(format_key)
     width, height = target_size(info, settings)
     fps = settings.fps or info.fps or 25.0
@@ -496,6 +545,60 @@ def estimate_size(info, format_key, settings):
             except ValueError:
                 audio_bps = 128000.0
     return int((video_bps + audio_bps) * duration / 8.0)
+
+
+def estimate_sample(info, format_key, settings, seconds=1.5, cancel=None):
+    """Estimation par encodage d'un court échantillon (octets).
+
+    Plus lent que :func:`estimate_size`, mais nettement plus fidèle : la
+    portion encodée subit exactement les mêmes réglages et le même codec, puis
+    le poids est extrapolé à la durée produite.  La copie de flux et les
+    vidéos sans durée connue retombent sur l'estimation heuristique.
+    """
+    if settings.copy or not info.duration:
+        return estimate_size(info, format_key, settings)
+    if is_cancelled(cancel):
+        raise Cancelled()
+    start = max(0.0, float(settings.start or 0.0))
+    end = float(settings.end) if settings.end is not None else float(
+        info.duration)
+    end = min(end, float(info.duration))
+    full_range = max(0.0, end - start)
+    if full_range <= 0.05:
+        return estimate_size(info, format_key, settings)
+    clip = min(max(1.0, float(seconds)), full_range)
+    if full_range <= clip * 2.5:
+        clip = full_range
+        sample_start = start
+    else:
+        # Éviter le tout début (générique, fondu) qui fausse l'extrapolation.
+        sample_start = start + min((full_range - clip) * 0.1,
+                                   full_range - clip)
+    sample = replace(settings, start=sample_start, end=sample_start + clip)
+    sample_duration = sample.duration(info.duration)
+    if not sample_duration:
+        return estimate_size(info, format_key, settings)
+
+    fmt = formats.get_format(format_key)
+    handle, temporary = tempfile.mkstemp(prefix=".convertia-estimation-",
+                                         suffix=fmt.extension)
+    os.close(handle)
+    try:
+        command = build_command(info, temporary, format_key, sample)
+        ffmpeg_tools.run_ffmpeg(command, label="estimation", duration=None,
+                                cancel=cancel)
+        sample_size = os.path.getsize(temporary)
+    except ffmpeg_tools.FFmpegError:
+        return estimate_size(info, format_key, settings)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    if sample_size <= 0:
+        return estimate_size(info, format_key, settings)
+    produced = settings.duration(info.duration)
+    if not produced:
+        return estimate_size(info, format_key, settings)
+    return max(0, int(sample_size * produced / sample_duration))
 
 
 def thumbnail(path, seconds=0.0, max_side=960):
@@ -552,6 +655,12 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
 
     _report(progress, 0.02, "analyse de la vidéo…")
     info = describe(source)
+    if settings.copy and not copy_compatible(info, format_key, settings):
+        raise VideoError(
+            "copie sans réencodage impossible : le codec source (%s) ou "
+            "l'audio demandé n'est pas compatible avec %s. Choisissez un "
+            "autre format ou décochez « Copie rapide »."
+            % (info.video_codec, formats.get_format(format_key).label))
     produced = settings.duration(info.duration)
     width, height = target_size(info, settings)
     if width * height > formats.MAX_VIDEO_PIXELS:
@@ -592,6 +701,7 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
     return {
         "path": dest,
         "format": fmt,
+        "copy": bool(settings.copy),
         "size": size,
         "source_size": source_size,
         "width": width,

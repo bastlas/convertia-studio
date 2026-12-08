@@ -8,6 +8,7 @@ chaque conversion au moteur correspondant.
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 from . import SUPPORTED_PROJECT_SUFFIXES, jobs
@@ -188,7 +189,8 @@ def build_entries(scan_result, selected, formats_by_kind, source_root,
     return entries
 
 
-def convert_entry(entry, settings, progress=None, cancel=None):
+def convert_entry(entry, settings, progress=None, cancel=None,
+                  image_cache=False):
     """Convertit une entrée vers son moteur (image, vidéo ou audio)."""
     if is_cancelled(cancel):
         raise Cancelled()
@@ -198,13 +200,76 @@ def convert_entry(entry, settings, progress=None, cancel=None):
     if entry.kind == "image":
         return image_engine.convert(entry.source, entry.destination,
                                     entry.format_key, settings,
-                                    progress=progress, cancel=cancel)
+                                    progress=progress, cancel=cancel,
+                                    use_cache=image_cache)
     if entry.kind == "video":
         return video_engine.convert(entry.source, entry.destination,
                                     entry.format_key, settings,
                                     progress=progress, cancel=cancel)
     return jobs.convert(entry.source, entry.destination, entry.format_key,
                         settings, progress=progress, cancel=cancel)
+
+
+@dataclass
+class BatchReport:
+    """Bilan d'un lot."""
+
+    converted: int = 0
+    failed: int = 0
+    remaining: int = 0
+    cancelled: bool = False
+
+
+def run_entries(entries, settings_by_kind, *, concurrency=1, cancel=None,
+                image_cache=False, on_started=None, on_progress=None,
+                on_done=None, on_failed=None):
+    """Convertit les entrées, éventuellement plusieurs à la fois.
+
+    Les rappels sont appelés depuis les fils de travail ; l'interface les
+    relaie par des signaux Qt.  Une annulation arrête les conversions en cours
+    et saute celles qui n'ont pas commencé.
+    """
+    entries = list(entries)
+    total = len(entries)
+    report = BatchReport()
+    if not total:
+        return report
+
+    def work(index, entry):
+        if is_cancelled(cancel):
+            raise Cancelled()
+        if on_started is not None:
+            on_started(index, entry)
+        return convert_entry(
+            entry, settings_by_kind.get(entry.kind),
+            progress=(None if on_progress is None else
+                      lambda fraction, message, index=index:
+                      on_progress(index, fraction, message)),
+            cancel=cancel, image_cache=image_cache)
+
+    workers = max(1, min(int(concurrency or 1), total))
+    with ThreadPoolExecutor(max_workers=workers,
+                            thread_name_prefix="convertia-batch") as pool:
+        futures = {pool.submit(work, index, entry): index
+                   for index, entry in enumerate(entries)}
+        for future in as_completed(futures):
+            index = futures[future]
+            try:
+                result = future.result()
+            except Cancelled:
+                report.cancelled = True
+            except Exception as error:  # noqa: BLE001 - message utilisateur
+                report.failed += 1
+                if on_failed is not None:
+                    on_failed(index, str(error))
+            else:
+                report.converted += 1
+                if on_done is not None:
+                    on_done(index, result)
+    if is_cancelled(cancel):
+        report.cancelled = True
+    report.remaining = total - report.converted - report.failed
+    return report
 
 
 def size_label(size):

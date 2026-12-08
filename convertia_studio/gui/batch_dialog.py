@@ -7,7 +7,8 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QVBoxLayout)
+                               QHBoxLayout, QLabel, QLineEdit, QSpinBox,
+                               QVBoxLayout)
 
 from .. import batch
 from ..audio import formats as audio_formats
@@ -60,6 +61,8 @@ class BatchDialog(QDialog):
         self._worker = None
         self._busy = False
         self._auto_checked = set()
+        self._fractions = []
+        self._running = set()
         self._build()
         self._output_edit.setText(batch.destination_directory(self._folder))
         self._rescan()
@@ -97,6 +100,22 @@ class BatchDialog(QDialog):
             "Parcourt aussi les sous-dossiers du dossier choisi.")
         self._recursive.toggled.connect(lambda _checked: self._rescan())
         options.add(self._recursive)
+        parallel_row = QHBoxLayout()
+        parallel_row.setSpacing(8)
+        parallel_caption = QLabel("Fichiers en parallèle")
+        parallel_caption.setObjectName("SectionLabel")
+        parallel_row.addWidget(parallel_caption)
+        self._parallel = QSpinBox()
+        self._parallel.setRange(1, 8)
+        self._parallel.setValue(2)
+        self._parallel.setSuffix(" à la fois")
+        self._parallel.setToolTip(
+            "Nombre de conversions simultanées. 1 = fichier par fichier. "
+            "Augmentez pour les images et l'audio ; restez modeste pour de "
+            "grosses vidéos (chaque encodage utilise déjà tous les cœurs).")
+        parallel_row.addWidget(self._parallel)
+        parallel_row.addStretch(1)
+        options.add_layout(parallel_row)
         output_row = QHBoxLayout()
         output_row.setSpacing(8)
         caption = QLabel("Dossier de sortie")
@@ -327,6 +346,8 @@ class BatchDialog(QDialog):
             return
         settings = {kind: self._templates[kind].settings for kind in selected}
         self._entries = entries
+        self._fractions = [0.0] * len(entries)
+        self._running.clear()
         self._busy = True
         self.progress.set_value(0)
         self.status.setText("Conversion…")
@@ -337,7 +358,9 @@ class BatchDialog(QDialog):
         self._set_controls(False)
         self._cancel.setVisible(True)
         self._cancel.setEnabled(True)
-        self._worker = BatchWorker(entries, settings, self)
+        self._worker = BatchWorker(entries, settings,
+                                   concurrency=self._parallel.value(),
+                                   parent=self)
         self._worker.itemStarted.connect(self._on_item_started)
         self._worker.itemProgress.connect(self._on_item_progress)
         self._worker.itemDone.connect(self._on_item_done)
@@ -345,17 +368,40 @@ class BatchDialog(QDialog):
         self._worker.allDone.connect(self._on_all_done)
         self._worker.start()
 
+    def _aggregate_progress(self):
+        if not self._fractions:
+            return 0.0
+        return sum(self._fractions) / len(self._fractions)
+
+    def _running_prefix(self):
+        count = len(self._running)
+        return "%d fichiers en cours · " % count if count > 1 else ""
+
     def _on_item_started(self, index, source):
-        self.status.setText("%s…" % os.path.basename(source))
-        self.progress.set_value(index / max(1, len(self._entries)))
+        if 0 <= index < len(self._entries):
+            self._running.add(index)
+        self.status.setText("%s%s…" % (self._running_prefix(),
+                                       os.path.basename(source)))
+        self.progress.set_value(self._aggregate_progress())
 
     def _on_item_progress(self, index, fraction, message):
-        self.progress.set_value(
-            (index + max(0.0, min(1.0, fraction))) / max(1, len(self._entries)))
-        self.status.setText("%s · %s" % (os.path.basename(
-            self._entries[index].source), message))
+        if 0 <= index < len(self._fractions):
+            self._fractions[index] = max(0.0, min(1.0, fraction))
+        if 0 <= index < len(self._entries):
+            self.status.setText("%s%s · %s"
+                                % (self._running_prefix(),
+                                   os.path.basename(
+                                       self._entries[index].source), message))
+        self.progress.set_value(self._aggregate_progress())
+
+    def _finish_item(self, index):
+        if 0 <= index < len(self._fractions):
+            self._fractions[index] = 1.0
+        self._running.discard(index)
+        self.progress.set_value(self._aggregate_progress())
 
     def _on_item_done(self, index, result):
+        self._finish_item(index)
         entry = self._entries[index]
         size = result.get("size") or 0
         self.console.ok("%s · %s"
@@ -363,15 +409,16 @@ class BatchDialog(QDialog):
                            batch.size_label(size) if size else "converti"))
 
     def _on_item_failed(self, index, message):
+        self._finish_item(index)
         entry = self._entries[index]
         self.console.error("%s : %s" % (os.path.basename(entry.source),
                                         message))
 
     def _on_all_done(self, converted, failed, remaining, cancelled):
         self._busy = False
-        self.progress.set_value(1.0 if not remaining else
-                                (converted + failed)
-                                / max(1, len(self._entries)))
+        self._running.clear()
+        self.progress.set_value(1.0 if not remaining
+                                else self._aggregate_progress())
         parts = ["%d converti%s" % (converted, "s" if converted > 1 else "")]
         if failed:
             parts.append("%d échec%s" % (failed, "s" if failed > 1 else ""))
@@ -398,7 +445,7 @@ class BatchDialog(QDialog):
 
     def _set_controls(self, enabled):
         for widget in (self._recursive, self._output_edit,
-                       self._choose_output):
+                       self._choose_output, self._parallel):
             widget.setEnabled(enabled)
         for kind, card in self._cards.items():
             available = (enabled and self._scan is not None
