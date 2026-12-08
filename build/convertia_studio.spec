@@ -49,6 +49,8 @@ hiddenimports = [
     "convertia_studio.gui.pages.video_page",
     "convertia_studio.video.engine",
     "convertia_studio.video.formats",
+    "convertia_studio.video.hardware",
+    "convertia_studio.gui.gpu_benchmark",
     "convertia_studio.batch",
     "convertia_studio.gui.batch_dialog",
     "pillow_heif",

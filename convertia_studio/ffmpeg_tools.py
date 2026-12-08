@@ -161,17 +161,47 @@ def run_ffmpeg(command, *, label="encodage", duration=None, on_progress=None,
                           % (process.returncode, message))
 
 
+def _child_environment():
+    """Environnement des ffmpeg enfants, sans les bibliothèques PyInstaller.
+
+    PyInstaller ajoute son dossier ``_MEIPASS`` à ``LD_LIBRARY_PATH``.  Un
+    ffmpeg système ou un pilote VAAPI chargerait alors le libstdc++ embarqué,
+    souvent trop ancien pour les bibliothèques graphiques du système
+    (GLIBCXX manquant), ce qui casse notamment l'initialisation VAAPI.
+    """
+    meipass = getattr(sys, "_MEIPASS", None)
+    if not meipass or os.name == "nt":
+        return None
+    env = os.environ.copy()
+    for name in ("LD_LIBRARY_PATH", "LD_PRELOAD"):
+        value = env.get(name)
+        if not value:
+            continue
+        entries = [entry for entry in value.split(os.pathsep)
+                   if entry and os.path.realpath(entry)
+                   != os.path.realpath(meipass)]
+        if entries:
+            env[name] = os.pathsep.join(entries)
+        else:
+            env.pop(name, None)
+    return env
+
+
 def hidden_window_kwargs():
-    """Options subprocess pour ne pas ouvrir de console sous Windows.
+    """Options subprocess : console masquée et environnement ffmpeg propre.
 
     Une application compilée sans console qui lance ffmpeg.exe ferait sinon
     apparaître une fenêtre noire à chaque probe, vignette ou conversion.
     """
+    options = {}
     if os.name == "nt":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if flags:
-            return {"creationflags": flags}
-    return {}
+            options["creationflags"] = flags
+    environment = _child_environment()
+    if environment is not None:
+        options["env"] = environment
+    return options
 
 
 def _candidate_dirs():

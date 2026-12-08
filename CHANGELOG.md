@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 2.5.1 — 8 décembre 2026
+
+- correction de la détection GPU dans l'application Linux compilée :
+  PyInstaller ajoutait son dossier `_internal` à `LD_LIBRARY_PATH`, ce qui
+  faisait charger son libstdc++ par le pilote VAAPI et empêchait
+  l'initialisation (`GLIBCXX_...` manquant). Les processus ffmpeg/ffprobe
+  reçoivent maintenant un environnement nettoyé de ce dossier ;
+- ajout explicite des modules matériel et benchmark à la recette PyInstaller.
+
 ## 2.5.0 — 8 décembre 2026
 
 Accélération matérielle H.265 (lot 3) :

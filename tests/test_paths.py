@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import sys
 import unittest
+from unittest import mock
 
 from convertia_studio import ffmpeg_tools
 from convertia_studio.cancellation import Cancelled, CancelToken
@@ -31,6 +33,16 @@ class TestPaths(unittest.TestCase):
                              getattr(__import__("subprocess"), "CREATE_NO_WINDOW"))
         else:
             self.assertEqual(options, {})
+
+    @unittest.skipIf(os.name == "nt", "LD_LIBRARY_PATH est propre à Unix")
+    def test_environnement_enfant_sans_pyinstaller(self):
+        internal = "/opt/convertia/_internal"
+        with mock.patch.object(sys, "_MEIPASS", internal, create=True), \
+                mock.patch.dict(os.environ,
+                                {"LD_LIBRARY_PATH": internal + ":/usr/lib"},
+                                clear=False):
+            env = ffmpeg_tools._child_environment()
+        self.assertEqual(env["LD_LIBRARY_PATH"], "/usr/lib")
 
 
 if __name__ == "__main__":
