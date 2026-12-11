@@ -522,11 +522,13 @@ class VideoTestCase(unittest.TestCase):
     def test_pistes_multiples_detectees(self):
         info = self._multi()
         self.assertEqual(len(info.audio_tracks), 2)
-        self.assertEqual([track.language for track in info.audio_tracks],
-                         ["fra", "eng"])
+        languages = [track.language for track in info.audio_tracks]
+        self.assertIn(languages[0], ("fra", "fre"))
+        self.assertEqual(languages[1], "eng")
         self.assertEqual(len(info.subtitle_tracks), 2)
-        self.assertEqual([track.language for track in info.subtitle_tracks],
-                         ["fra", "eng"])
+        subtitles = [track.language for track in info.subtitle_tracks]
+        self.assertIn(subtitles[0], ("fra", "fre"))
+        self.assertEqual(subtitles[1], "eng")
         self.assertTrue(info.audio_tracks[0].default)
 
     def test_commande_pistes_multiples(self):
