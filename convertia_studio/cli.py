@@ -126,6 +126,11 @@ def build_parser():
     parser.add_argument("--benchmark", action="store_true",
                         help="compare le processeur et les encodeurs "
                              "matériels sur un court extrait")
+    parser.add_argument("--strip-metadata", action="store_true",
+                        help="ne recopie ni tags, ni EXIF, ni chapitres")
+    parser.add_argument("--strip-gps", action="store_true",
+                        help="retire la position GPS des images "
+                             "(EXIF/XMP)")
     parser.add_argument("-q", "--quiet", action="store_true",
                         help="n'affiche pas la progression")
     parser.add_argument("--force", action="store_true",
@@ -199,6 +204,7 @@ def main(argv=None):
         "depth": args.depth or "24",
         "sample_rate": args.sample_rate,
         "mono": args.mono,
+        "metadata": not args.strip_metadata,
     }
 
     try:
@@ -282,7 +288,8 @@ def _convert_image(args):
 
     settings = image_engine.ImageSettings(
         crop=crop, width=width, height=height, angle=args.rotate,
-        flip_h=args.flip_h, flip_v=args.flip_v, quality=quality)
+        flip_h=args.flip_h, flip_v=args.flip_v, quality=quality,
+        keep_metadata=not args.strip_metadata, strip_gps=args.strip_gps)
     output = args.output or image_engine.default_output_path(
         info.path, format_key)
     if os.path.exists(output) and not args.force:
@@ -423,7 +430,8 @@ def _convert_video(args):
         rotation=int(args.rotate or 0), speed_factor=float(args.speed or 1.0),
         start=start, end=end, audio_mode=audio_mode,
         audio_bitrate=args.audio_bitrate or video_format.default_audio_bitrate,
-        copy=args.copy, gpu=args.gpu)
+        copy=args.copy, gpu=args.gpu,
+        metadata=not args.strip_metadata)
     if audio_mode == "copy" and abs(settings.speed_factor - 1.0) > 1e-6:
         print("erreur : --audio-copy est incompatible avec --speed",
               file=sys.stderr)

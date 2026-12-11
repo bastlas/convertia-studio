@@ -486,6 +486,7 @@ class Project:
         self.block_count = 0
         self.block_bytes = 0
         self.sample_formats = {}
+        self.tags = {}
         self._tmpdir = None
         self._cache = OrderedDict()
         self._db = None
@@ -606,6 +607,13 @@ class Project:
         self.audacity_version = str(root.get("audacityversion") or "") \
             or self.audacity_version
         self.rate = root.get_float("rate", 44100.0) or 44100.0
+        tags = root.find("tags")
+        if tags is not None:
+            for node in tags.find_all("tag"):
+                name = node.get("name")
+                value = node.get("value")
+                if name and value is not None:
+                    self.tags[str(name)] = str(value)
 
         channels = [Channel(node, self.rate) for node in root.find_all("wavetrack")]
         if not channels:

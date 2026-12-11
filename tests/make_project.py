@@ -121,7 +121,7 @@ def _encode_blocks(samples, sample_format):
 
 
 def write_project(path, tracks, rate=44100, sample_format=FLOAT32,
-                  document="project"):
+                  document="project", tags=None):
     """Crée un projet ``.aup4`` de test.
 
     ``tracks`` est une liste de dictionnaires ::
@@ -146,6 +146,14 @@ def write_project(path, tracks, rate=44100, sample_format=FLOAT32,
     writer.attr("version", "2.0.0")
     writer.attr("audacityversion", "4.0.2")
     writer.attr("rate", float(rate))
+    if tags:
+        writer.start("tags")
+        for name, value in tags.items():
+            writer.start("tag")
+            writer.attr("name", str(name))
+            writer.attr("value", str(value))
+            writer.end("tag")
+        writer.end("tags")
 
     next_block_id = 1
     for track in tracks:

@@ -138,6 +138,93 @@ class TestCache(unittest.TestCase):
             self.assertEqual(spy.call_count, 1)
 
 
+def make_metadata_image(path, orientation=6):
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    exif[0x010F] = "TestCam"
+    exif[0x0110] = "Model X"
+    exif[0x0132] = "2026:12:11 12:00:00"
+    gps = exif.get_ifd(0x8825)
+    gps[1] = "N"
+    gps[2] = (46.0, 1.0, 2.0)
+    xmp = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+           b'<rdf:RDF><rdf:Description exif:GPSLatitude="46,1.0N"/>'
+           b'</rdf:RDF></x:xmpmeta>')
+    Image.new("RGB", (80, 40), (50, 100, 150)).save(
+        path, exif=exif.tobytes(), xmp=xmp)
+    return path
+
+
+class TestImageMetadata(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.source = make_metadata_image(os.path.join(self._tmp.name,
+                                                       "source.jpg"))
+
+    def path(self, name):
+        return os.path.join(self._tmp.name, name)
+
+    def test_metadonnees_preservees(self):
+        for key in ("jpeg", "png", "webp", "tiff"):
+            destination = self.path("sortie-" + key)
+            engine.convert(self.source, destination, key,
+                           engine.ImageSettings())
+            with Image.open(destination) as image:
+                exif = image.getexif()
+                self.assertEqual(exif.get(0x010F), "TestCam", key)
+                self.assertEqual(dict(exif.get_ifd(0x8825)).get(1), "N", key)
+                self.assertTrue(image.info.get("xmp"), key)
+
+    def test_gps_supprime(self):
+        destination = self.path("sans-gps.jpg")
+        result = engine.convert(self.source, destination, "jpeg",
+                                engine.ImageSettings(strip_gps=True))
+        with Image.open(destination) as image:
+            exif = image.getexif()
+            self.assertEqual(exif.get(0x010F), "TestCam")
+            self.assertEqual(dict(exif.get_ifd(0x8825)), {})
+            self.assertFalse(image.info.get("xmp"))
+        self.assertTrue(any("GPS" in warning for warning in result["warnings"]))
+
+    def test_metadonnees_supprimees(self):
+        destination = self.path("nu.png")
+        engine.convert(self.source, destination, "png",
+                       engine.ImageSettings(keep_metadata=False))
+        with Image.open(destination) as image:
+            self.assertIsNone(image.getexif().get(0x010F))
+            self.assertFalse(image.info.get("xmp"))
+
+    def test_orientation_normalisee(self):
+        destination = self.path("tournee.jpg")
+        result = engine.convert(self.source, destination, "jpeg",
+                                engine.ImageSettings())
+        self.assertEqual((result["width"], result["height"]), (40, 80))
+        with Image.open(destination) as image:
+            self.assertIn(image.getexif().get(0x0112), (None, 1))
+
+    def test_cli_strip_metadata(self):
+        from convertia_studio import cli
+
+        destination = self.path("cli-nu.jpg")
+        code = cli.main([self.source, "-f", "jpeg", "-o", destination,
+                         "--strip-metadata", "--force", "--quiet"])
+        self.assertEqual(code, 0)
+        with Image.open(destination) as image:
+            self.assertIsNone(image.getexif().get(0x010F))
+            self.assertFalse(image.info.get("xmp"))
+
+    def test_metadonnees_heic_avif(self):
+        for key in ("heic", "avif"):
+            if not engine.output_supported(key):
+                continue
+            destination = self.path("sortie-" + key)
+            engine.convert(self.source, destination, key,
+                           engine.ImageSettings())
+            with Image.open(destination) as image:
+                self.assertEqual(image.getexif().get(0x010F), "TestCam", key)
+
+
 class TestDescribe(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

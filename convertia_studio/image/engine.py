@@ -17,7 +17,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from importlib.util import find_spec
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, PngImagePlugin, UnidentifiedImageError
 
 from ..cancellation import Cancelled, is_cancelled
 from ..paths import same_path
@@ -101,11 +101,14 @@ class ImageSettings:
     flip_h: bool = False
     flip_v: bool = False
     quality: int = 85                # 1-100 pour les formats compressés
+    keep_metadata: bool = True       # EXIF, XMP, DPI (ICC toujours conservé)
+    strip_gps: bool = False          # retire la localisation GPS
 
     def key(self):
         """Empreinte utilisable pour comparer deux jeux de réglages."""
         return (self.crop, self.width, self.height, round(self.angle, 2),
-                self.flip_h, self.flip_v, self.quality)
+                self.flip_h, self.flip_v, self.quality,
+                self.keep_metadata, self.strip_gps)
 
 
 @dataclass
@@ -397,8 +400,34 @@ class LoadedImage:
 
     image: Image.Image
     icc_profile: bytes | None = None
+    exif: bytes | None = None
+    xmp: bytes | None = None
+    dpi: tuple | None = None
     frames: int = 1
     warnings: list = field(default_factory=list)
+
+
+def _copy_loaded(loaded):
+    """Copie légère, en isolant la liste d'avertissements du cache."""
+    return LoadedImage(image=loaded.image, icc_profile=loaded.icc_profile,
+                       exif=loaded.exif, xmp=loaded.xmp, dpi=loaded.dpi,
+                       frames=loaded.frames,
+                       warnings=list(loaded.warnings))
+
+
+def _xmp_from(image, exif):
+    xmp = image.info.get("xmp")
+    if xmp:
+        return xmp
+    if not exif:
+        return None
+    try:
+        parsed = Image.Exif()
+        parsed.load(exif)
+        value = parsed.get(700)
+    except Exception:  # noqa: BLE001 - EXIF exotique : tant pis
+        return None
+    return value if isinstance(value, bytes) else None
 
 
 def _load_raw(path):
@@ -439,22 +468,15 @@ def load(path, use_cache=True):
         return _load_uncached(path)
     cached = _cache.get(key)
     if cached is not None:
-        return LoadedImage(image=cached.image, icc_profile=cached.icc_profile,
-                           frames=cached.frames,
-                           warnings=list(cached.warnings))
+        return _copy_loaded(cached)
     # Le verrou évite que plusieurs fils décodent la même image en parallèle.
     with _cache.lock_for(path):
         cached = _cache.get(key)
         if cached is not None:
-            return LoadedImage(image=cached.image,
-                               icc_profile=cached.icc_profile,
-                               frames=cached.frames,
-                               warnings=list(cached.warnings))
+            return _copy_loaded(cached)
         loaded = _load_uncached(path)
         _cache.put(key, loaded)
-        return LoadedImage(image=loaded.image, icc_profile=loaded.icc_profile,
-                           frames=loaded.frames,
-                           warnings=list(loaded.warnings))
+        return _copy_loaded(loaded)
 
 
 def _load_uncached(path):
@@ -491,9 +513,14 @@ def _load_uncached(path):
         source.load()
         frames = int(getattr(source, "n_frames", 1) or 1)
         icc = source.info.get("icc_profile")
+        dpi = source.info.get("dpi")
         image = ImageOps.exif_transpose(source)
         if image is source:
             image = source.copy()
+        exif = image.info.get("exif")
+        xmp = _xmp_from(image, exif)
+        if dpi is None:
+            dpi = image.info.get("dpi")
     except OSError as error:
         raise ImageError("impossible de décoder l'image : %s" % error) from error
     finally:
@@ -511,7 +538,8 @@ def _load_uncached(path):
     elif image.mode in ("1", "LA"):
         image = image.convert("RGBA" if image.mode == "LA" else "RGB")
 
-    return LoadedImage(image=image, icc_profile=icc, frames=frames,
+    return LoadedImage(image=image, icc_profile=icc, exif=exif,
+                       xmp=xmp, dpi=dpi, frames=frames,
                        warnings=warnings)
 
 
@@ -623,8 +651,86 @@ def _prepare_for_format(image, image_format, background="#FFFFFF"):
     return image.convert("RGB")
 
 
+#: Formats Pillow qui acceptent un bloc EXIF en écriture.
+EXIF_FORMATS = ("jpeg", "png", "webp", "avif", "heic", "tiff")
+#: Formats qui acceptent un paquet XMP séparé (PNG utilise un chunk iTXt).
+XMP_FORMATS = ("jpeg", "webp", "avif")
+
+
+def _exif_has_gps(exif):
+    if not exif:
+        return False
+    try:
+        parsed = Image.Exif()
+        parsed.load(exif)
+        return 0x8825 in parsed
+    except Exception:  # noqa: BLE001 - EXIF exotique
+        return False
+
+
+def _xmp_has_gps(xmp):
+    if not xmp:
+        return False
+    if isinstance(xmp, str):
+        xmp = xmp.encode("utf-8", "ignore")
+    upper = bytes(xmp).upper()
+    markers = (b"GPS", b"GEOLOCATION", b"IPTC4XMPCORE:LOCATION",
+               b"XMP:LOCATION", b"PHOTOSHOP:CITY", b"PHOTOSHOP:COUNTRY",
+               b"PHOTOSHOP:STATEPROVINCE")
+    return any(marker in upper for marker in markers)
+
+
+def prepare_metadata(loaded, settings):
+    """EXIF/XMP à écrire, et avertissements éventuels.
+
+    L'orientation a déjà été appliquée à l'image : le tag EXIF correspondant
+    est retiré pour éviter une double rotation.  ``strip_gps`` supprime l'IFD
+    GPS et, si nécessaire, le paquet XMP qui contient encore une localisation.
+    """
+    if not getattr(settings, "keep_metadata", True):
+        return None, None, []
+    warnings = []
+    exif = loaded.exif
+    xmp = loaded.xmp
+    strip_gps = bool(getattr(settings, "strip_gps", False))
+    parsed = Image.Exif()
+    try:
+        if exif:
+            parsed.load(exif)
+        parsed.pop(0x0112, None)  # orientation déjà appliquée
+        gps_removed = False
+        if strip_gps and 0x8825 in parsed:
+            parsed.pop(0x8825, None)
+            gps_removed = True
+        embedded = parsed.get(700)
+        if isinstance(embedded, bytes):
+            if strip_gps and _xmp_has_gps(embedded):
+                xmp = None
+                gps_removed = True
+            elif xmp is None:
+                xmp = embedded
+        # Le XMP est transporté séparément (paramètre xmp, chunk PNG iTXt ou
+        # tag EXIF 700 selon le format) : on évite de le dupliquer ici.
+        parsed.pop(700, None)
+        if gps_removed:
+            warnings.append("position GPS retirée des métadonnées")
+        if xmp:
+            if isinstance(xmp, str):
+                xmp = xmp.encode("utf-8")
+            if strip_gps and _xmp_has_gps(xmp):
+                xmp = None
+                warnings.append("paquet XMP contenant une position GPS retiré")
+        exif = parsed.tobytes() if parsed else None
+    except Exception:  # noqa: BLE001 - EXIF exotique : ne pas bloquer
+        warnings.append("métadonnées EXIF illisibles : elles ne sont pas "
+                        "conservées")
+        exif = None
+        xmp = None
+    return exif, xmp, warnings
+
+
 def encode(image, format_key, quality=85, icc_profile=None,
-           background="#FFFFFF"):
+           background="#FFFFFF", exif=None, xmp=None, dpi=None):
     """Encode l'image en mémoire et retourne les octets du fichier."""
     image_format = formats.get_format(format_key)
     if image_format.key == "heic" and not _ensure_heif():
@@ -632,6 +738,17 @@ def encode(image, format_key, quality=85, icc_profile=None,
                          "pillow-heif est absente.")
     prepared = _prepare_for_format(image, image_format, background)
     buffer = io.BytesIO()
+    if (xmp and image_format.key in EXIF_FORMATS
+            and image_format.key not in XMP_FORMATS):
+        # TIFF/HEIC : pas de paquet XMP séparé, on le loge dans l'EXIF 700.
+        try:
+            parsed = Image.Exif()
+            if exif:
+                parsed.load(exif)
+            parsed[700] = xmp
+            exif = parsed.tobytes()
+        except Exception:  # noqa: BLE001 - mieux vaut écrire l'image
+            pass
     params = {}
     if image_format.key == "jpeg":
         params.update(quality=max(1, min(100, int(quality))), optimize=True,
@@ -646,12 +763,30 @@ def encode(image, format_key, quality=85, icc_profile=None,
         params.update(optimize=True)
     elif image_format.key == "tiff":
         params.update(compression="tiff_deflate")
+        # Pillow/Pillow-SIMD échoue en TIFF compressé quand l'IFD GPS est
+        # présent (offset LONG8 invalide). On privilégie les métadonnées.
+        if _exif_has_gps(exif):
+            params.pop("compression", None)
     if icc_profile and image_format.key in ("jpeg", "png", "webp", "avif",
                                             "heic"):
         params["icc_profile"] = icc_profile
+    if exif and image_format.key in EXIF_FORMATS:
+        params["exif"] = exif
+    if xmp and image_format.key in XMP_FORMATS:
+        params["xmp"] = xmp
+    if xmp and image_format.key == "png":
+        info = PngImagePlugin.PngInfo()
+        text = xmp.decode("utf-8", "replace") if isinstance(xmp, bytes) else xmp
+        info.add_itxt("XML:com.adobe.xmp", text)
+        params["pnginfo"] = info
+    if dpi and image_format.key in ("jpeg", "png", "tiff"):
+        try:
+            params["dpi"] = (round(float(dpi[0])), round(float(dpi[1])))
+        except (TypeError, ValueError, IndexError):
+            pass
     try:
         prepared.save(buffer, format=image_format.pillow_format, **params)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         raise ImageError("encodage %s impossible : %s"
                          % (image_format.label, error)) from error
     return buffer.getvalue()
@@ -662,10 +797,14 @@ def render(path, settings, format_key, quality=None, icc_profile=None,
     """Décode, transforme et encode ; renvoie ``(octets, largeur, hauteur)``."""
     loaded = load(path, use_cache=use_cache)
     image = apply_transform(loaded.image, settings)
+    exif, xmp, metadata_warnings = prepare_metadata(loaded, settings)
     data = encode(image, format_key,
                   quality if quality is not None else settings.quality,
-                  icc_profile=loaded.icc_profile or icc_profile)
-    return data, image.width, image.height, loaded.warnings
+                  icc_profile=loaded.icc_profile or icc_profile,
+                  exif=exif, xmp=xmp,
+                  dpi=loaded.dpi if settings.keep_metadata else None)
+    return (data, image.width, image.height,
+            list(loaded.warnings) + metadata_warnings)
 
 
 #: Formats dont l'aperçu est encodé tel quel (Qt sait les relire).
@@ -793,8 +932,11 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None,
     if is_cancelled(cancel):
         raise Cancelled()
     _report(progress, 0.6, "encodage %s…" % image_format.label)
+    exif, xmp, metadata_warnings = prepare_metadata(loaded, settings)
     data = encode(image, format_key, settings.quality,
-                  icc_profile=loaded.icc_profile)
+                  icc_profile=loaded.icc_profile,
+                  exif=exif, xmp=xmp,
+                  dpi=loaded.dpi if settings.keep_metadata else None)
     if is_cancelled(cancel):
         raise Cancelled()
     _report(progress, 0.92, "écriture du fichier…")
@@ -830,7 +972,7 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None,
         "delta": saved,
         "ratio": (size / source_size) if source_size else None,
         "elapsed": time.time() - started,
-        "warnings": loaded.warnings,
+        "warnings": list(loaded.warnings) + metadata_warnings,
     }
 
 

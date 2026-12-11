@@ -440,6 +440,14 @@ class VideoPage(QWidget):
         self.copy_note.setWordWrap(True)
         self.copy_note.setVisible(False)
         settings.add(self.copy_note)
+        self.metadata_check = QCheckBox(
+            "Conserver les métadonnées et les chapitres")
+        self.metadata_check.setChecked(True)
+        self.metadata_check.setToolTip(
+            "Recopie les tags du conteneur (titre, date, appareil…) et les "
+            "chapitres. La copie de flux les conserve aussi.")
+        self.metadata_check.stateChanged.connect(self._settings_changed)
+        settings.add(self.metadata_check)
         column.addWidget(settings)
 
         output = widgets.Card(padding=12, spacing=6)
@@ -554,7 +562,8 @@ class VideoPage(QWidget):
             speed=self.speed_combo.currentData() or "balanced",
             audio_mode=audio_mode, audio_bitrate=audio_bitrate,
             gpu=(self.gpu_combo.currentData() or "off")
-            if engine.hardware_codec(self._format_key) else "off")
+            if engine.hardware_codec(self._format_key) else "off",
+            metadata=self.metadata_check.isChecked())
         audio_label = self.audio_combo.currentText()
         if not audio_label:
             codec = "Opus" if video_format.audio_codec == "libopus" else "AAC"
@@ -566,6 +575,8 @@ class VideoPage(QWidget):
             summary += " · copie rapide réservée au fichier seul"
         elif settings.gpu != "off":
             summary += " · " + self.gpu_combo.currentText()
+        if not settings.metadata:
+            summary += " · sans métadonnées"
         return batch.BatchTemplate("video", self._format_key, summary, settings)
 
     def _settings(self):
@@ -589,7 +600,8 @@ class VideoPage(QWidget):
             audio_mode=audio_mode, audio_bitrate=audio_bitrate,
             copy=self.copy_check.isChecked(),
             gpu=(self.gpu_combo.currentData() or "off")
-            if engine.hardware_codec(self._format_key) else "off")
+            if engine.hardware_codec(self._format_key) else "off",
+            metadata=self.metadata_check.isChecked())
 
     def _update_size_result(self):
         if not self._info:
@@ -902,6 +914,7 @@ class VideoPage(QWidget):
         self.fill_check.setEnabled(transforms)
         self.copy_check.setEnabled(has_source and not locked
                                    and self._copy_possible())
+        self.metadata_check.setEnabled(not locked)
         self.audio_combo.setEnabled(has_source and not locked
                                     and self._info.has_audio)
         gpu_available = (has_source and not locked and not copy_checked

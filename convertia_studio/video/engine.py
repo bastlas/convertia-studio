@@ -90,6 +90,7 @@ class VideoSettings:
     audio_bitrate: str | None = None
     copy: bool = False               # remux sans réencodage
     gpu: str = "off"                 # off / auto / vaapi / nvenc / qsv / amf
+    metadata: bool = True            # métadonnées et chapitres
 
     def duration(self, source_duration):
         """Durée produite, en secondes (coupe et vitesse comprises)."""
@@ -563,6 +564,10 @@ def build_command(info, dest, format_key, settings,
     command += ["-map", "0:v:0"]
     if settings.audio_mode != "none" and info.has_audio:
         command += ["-map", "0:a:0?"]
+    if settings.metadata:
+        command += ["-map_metadata", "0", "-map_chapters", "0"]
+    else:
+        command += ["-map_metadata", "-1", "-map_chapters", "-1"]
     if settings.copy:
         command += ["-c", "copy"]
         if settings.audio_mode == "none" or not info.has_audio:

@@ -211,6 +211,62 @@ class VideoTestCase(unittest.TestCase):
         self.assertTrue(engine.default_output_path(renamed, "webm")
                         .endswith("source.webm"))
 
+    def test_commande_metadonnees(self):
+        info = engine.describe(self.sample)
+        command = engine.build_command(
+            info, self.path("x.mp4"), "mp4", engine.VideoSettings())
+        joined = " ".join(command)
+        self.assertIn("-map_metadata 0", joined)
+        self.assertIn("-map_chapters 0", joined)
+        command = engine.build_command(
+            info, self.path("x.mp4"), "mp4",
+            engine.VideoSettings(metadata=False))
+        joined = " ".join(command)
+        self.assertIn("-map_metadata -1", joined)
+        self.assertIn("-map_chapters -1", joined)
+
+    def test_conversion_metadonnees_et_chapitres(self):
+        metadata = self.path("meta.txt")
+        with open(metadata, "w", encoding="utf-8") as handle:
+            handle.write(";FFMETADATA1\ntitle=Mon film\nartist=Studio\n"
+                         "\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\n"
+                         "title=Intro\n\n[CHAPTER]\nTIMEBASE=1/1000\n"
+                         "START=1000\nEND=2000\ntitle=Suite\n")
+        tagged = self.path("tagged.mp4")
+        command = [
+            ffmpeg_tools.require_ffmpeg(), "-hide_banner", "-loglevel", "error",
+            "-y", "-i", self.sample, "-i", metadata, "-map_metadata", "1",
+            "-map_chapters", "1", "-c", "copy", tagged,
+        ]
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   timeout=120)
+        if completed.returncode != 0:
+            self.skipTest("impossible de fabriquer la vidéo avec chapitres")
+        destination = self.path("avec-meta.mp4")
+        settings = engine.VideoSettings(crf=30, speed="fast", width=160,
+                                        height=120)
+        engine.convert(tagged, destination, "mp4", settings)
+        data = self._probe_metadata(destination)
+        self.assertEqual(data["format"].get("tags", {}).get("title"),
+                         "Mon film")
+        self.assertEqual(len(data.get("chapters", [])), 2)
+        stripped = self.path("sans-meta.mp4")
+        engine.convert(tagged, stripped, "mp4",
+                       engine.VideoSettings(crf=30, speed="fast", width=160,
+                                            height=120, metadata=False))
+        data = self._probe_metadata(stripped)
+        self.assertIsNone(data["format"].get("tags", {}).get("title"))
+        self.assertEqual(data.get("chapters", []), [])
+
+    def _probe_metadata(self, path):
+        import json
+
+        command = [ffmpeg_tools.ffprobe(), "-v", "error", "-print_format",
+                   "json", "-show_format", "-show_chapters", path]
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   timeout=60)
+        return json.loads(completed.stdout or "{}")
+
     def test_commande_copie_flux(self):
         info = engine.describe(self.sample)
         settings = engine.VideoSettings(copy=True, audio_mode="copy")

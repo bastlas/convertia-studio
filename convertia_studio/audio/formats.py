@@ -56,6 +56,11 @@ class AudioFormat:
         return {"lossy": "compressé", "lossless": "sans perte",
                 "pcm": "non compressé"}.get(self.family, self.family)
 
+    @property
+    def supports_cover(self):
+        """Conteneurs qui acceptent une pochette intégrée via ffmpeg."""
+        return self.key in ("mp3", "m4a", "mp4", "alac", "flac")
+
 
 FORMATS = (
     AudioFormat("mp4", "MP4 · AAC", ".mp4", "aac", "lossy",
@@ -179,6 +184,11 @@ def encode_samples(dest, samples, rate, format_key, options=None,
     command = [binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                "-f", "f32le", "-ar", str(int(round(rate))),
                "-ac", str(samples.shape[1]), "-i", "pipe:0"]
+    if options.get("metadata", True):
+        for name, value in (options.get("metadata_tags") or {}).items():
+            command += ["-metadata", "%s=%s" % (name, value)]
+    else:
+        command += ["-map_metadata", "-1"]
     command += codec_args(fmt, options) + _rate_args(options) + _channel_args(options)
     command += _muxer_args(fmt)
     command.append(dest)
@@ -195,7 +205,18 @@ def encode_file(dest, source, format_key, options=None, on_progress=None,
     options = options or {}
     binary = ffmpeg_tools.require_ffmpeg()
     command = [binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-               "-i", source, "-map", "0:a:0", "-nostats", "-progress", "pipe:1"]
+               "-i", source, "-map", "0:a:0"]
+    keep_metadata = bool(options.get("metadata", True))
+    if keep_metadata:
+        command += ["-map_metadata", "0"]
+        picture = (ffmpeg_tools.attached_picture(source)
+                   if fmt.supports_cover else None)
+        if picture is not None:
+            command += ["-map", "0:%d" % picture, "-c:v", "copy",
+                        "-disposition:v:0", "attached_pic"]
+    else:
+        command += ["-map_metadata", "-1"]
+    command += ["-nostats", "-progress", "pipe:1"]
     command += codec_args(fmt, options) + _rate_args(options) + _channel_args(options)
     command += _muxer_args(fmt)
     command.append(dest)

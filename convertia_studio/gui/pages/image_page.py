@@ -354,6 +354,22 @@ class ImagePage(QWidget):
                                         Qt.AlignmentFlag.AlignVCenter)
         settings.add_layout(self._row("Qualité", self.quality_slider,
                                       self.quality_value))
+        self.metadata_check = QCheckBox(
+            "Conserver les métadonnées (EXIF, XMP)")
+        self.metadata_check.setChecked(True)
+        self.metadata_check.setToolTip(
+            "Conserve la date, l'appareil, l'orientation corrigée et les "
+            "données XMP présentes dans l'EXIF. Le profil ICC est "
+            "toujours conservé pour la couleur.")
+        self.metadata_check.stateChanged.connect(self._metadata_changed)
+        settings.add(self.metadata_check)
+        self.gps_check = QCheckBox("Supprimer la position GPS")
+        self.gps_check.setToolTip(
+            "Retire l'IFD GPS de l'EXIF et les paquets XMP qui contiennent "
+            "encore une localisation.")
+        self.gps_check.setEnabled(False)
+        self.gps_check.stateChanged.connect(self._settings_changed)
+        settings.add(self.gps_check)
         column.addWidget(settings)
 
         output = widgets.Card(padding=12, spacing=8)
@@ -440,7 +456,14 @@ class ImagePage(QWidget):
         quality = self.quality_slider.value()
         summary = ("Qualité %d" % quality if image_format.supports_quality
                    else "Sans perte")
-        settings = engine.ImageSettings(quality=quality)
+        settings = engine.ImageSettings(
+            quality=quality,
+            keep_metadata=self.metadata_check.isChecked(),
+            strip_gps=self.gps_check.isChecked())
+        if not settings.keep_metadata:
+            summary += " · sans métadonnées"
+        elif settings.strip_gps:
+            summary += " · GPS retiré"
         return batch.BatchTemplate("image", self._format_key,
                                    "Page Image · " + summary, settings)
 
@@ -453,7 +476,9 @@ class ImagePage(QWidget):
             crop=self._crop, width=width, height=height,
             angle=float(self.angle_combo.currentData() or 0),
             flip_h=flip_h, flip_v=flip_v,
-            quality=self.quality_slider.value())
+            quality=self.quality_slider.value(),
+            keep_metadata=self.metadata_check.isChecked(),
+            strip_gps=self.gps_check.isChecked())
 
     def _crop_size(self):
         if self._crop:
@@ -549,6 +574,11 @@ class ImagePage(QWidget):
         self.quality_value.setText(str(value))
         self._settings_changed()
 
+    def _metadata_changed(self, _state=None):
+        self.gps_check.setEnabled(self.metadata_check.isChecked()
+                                  and not self._busy)
+        self._settings_changed()
+
     def _settings_changed(self, *_args):
         if not self._info or self._busy:
             return
@@ -577,6 +607,8 @@ class ImagePage(QWidget):
         self.quality_value.setText(
             str(self.quality_slider.value()) if image_format.supports_quality
             else "sans perte")
+        self.metadata_check.setEnabled(not busy)
+        self.gps_check.setEnabled(not busy and self.metadata_check.isChecked())
         self.crop_button.setEnabled(has_source and not busy
                                     and self._before_pixmap is not None)
         self.crop_clear.setEnabled(has_source and not busy and self._crop is not None)
@@ -995,9 +1027,16 @@ class ImagePage(QWidget):
                                result["height"],
                                engine.human_size(result["size"])))
         delta = engine.delta_label(result["source_size"], result["size"])
-        self._set_note("Fichier écrit : %s (%s)"
-                       % (os.path.basename(result["path"]), delta),
-                       theme.COLORS["green"])
+        warnings = result.get("warnings") or []
+        if warnings:
+            self._set_note("Fichier écrit : %s (%s) — %s"
+                           % (os.path.basename(result["path"]), delta,
+                              " ; ".join(warnings)),
+                           theme.COLORS["amber"])
+        else:
+            self._set_note("Fichier écrit : %s (%s)"
+                           % (os.path.basename(result["path"]), delta),
+                           theme.COLORS["green"])
         self.statusMessage.emit("Conversion terminée")
         self._refresh_controls()
 

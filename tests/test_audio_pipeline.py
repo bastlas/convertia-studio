@@ -5,6 +5,7 @@ Lancer avec :  python3 -m unittest discover -s tests -v
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -199,6 +200,97 @@ class TestPcmWriters(unittest.TestCase):
                     formats.write_pcm_file(path, stereo, RATE, key, depth)
                     decoded = self._decode(path)
                     np.testing.assert_allclose(decoded, stereo, atol=tolerance)
+
+
+class TestAudioMetadata(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def path(self, name):
+        return os.path.join(self._tmp.name, name)
+
+    def _tagged_mp3(self):
+        if ffmpeg_tools.ffmpeg() is None:
+            self.skipTest("ffmpeg requis")
+        destination = self.path("tagged.mp3")
+        command = [
+            ffmpeg_tools.require_ffmpeg(), "-hide_banner", "-loglevel",
+            "error", "-y", "-f", "lavfi", "-i",
+            "sine=frequency=440:duration=0.5", "-f", "lavfi", "-i",
+            "color=c=red:s=64x64:d=1", "-map", "0:a", "-map", "1:v",
+            "-c:a", "libmp3lame", "-b:a", "128k", "-frames:v", "1",
+            "-id3v2_version", "3", "-metadata", "title=Titre test",
+            "-metadata", "artist=Artiste", "-metadata:s:v", "title=Cover",
+            "-metadata:s:v", "comment=Cover (front)", destination,
+        ]
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   timeout=120)
+        if completed.returncode != 0:
+            self.skipTest("impossible de fabriquer le MP3 taggé")
+        return destination
+
+    def _tags(self, path):
+        command = [ffmpeg_tools.ffprobe(), "-v", "error", "-print_format",
+                   "json", "-show_format", "-show_streams", path]
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   timeout=60)
+        data = json.loads(completed.stdout or "{}")
+        tags = dict(data.get("format", {}).get("tags") or {})
+        for stream in data.get("streams", []):
+            for key, value in (stream.get("tags") or {}).items():
+                tags.setdefault(key, value)
+        return tags
+
+    def test_tags_et_pochette(self):
+        source = self._tagged_mp3()
+        destination = self.path("sortie.flac")
+        jobs.convert(source, destination, "flac", {"metadata": True})
+        tags = self._tags(destination)
+        self.assertEqual(tags.get("title"), "Titre test")
+        self.assertEqual(tags.get("artist"), "Artiste")
+        self.assertEqual(ffmpeg_tools.attached_picture(destination), 1)
+
+    def test_tags_supprimes(self):
+        source = self._tagged_mp3()
+        destination = self.path("nu.flac")
+        jobs.convert(source, destination, "flac", {"metadata": False})
+        tags = self._tags(destination)
+        self.assertNotEqual(tags.get("title"), "Titre test")
+        self.assertIsNone(ffmpeg_tools.attached_picture(destination))
+
+    def test_tags_projet_audacity(self):
+        samples = tone(duration=0.2, amplitude=0.3)
+        source = write_project(
+            self.path("tags.aup4"),
+            [{"name": "voix", "channels": [
+                {"clips": [{"offset": 0.0, "sequences": [samples]}]}]}],
+            rate=RATE, tags={"title": "Projet", "artist": "Studio"})
+        with Project(source) as project:
+            self.assertEqual(project.tags["title"], "Projet")
+        destination = self.path("projet.mp3")
+        jobs.convert(source, destination, "mp3",
+                     {"bitrate": "128k", "metadata": True})
+        tags = self._tags(destination)
+        self.assertEqual(tags.get("title"), "Projet")
+        self.assertEqual(tags.get("artist"), "Studio")
+
+    def test_conversion_video_en_audio_ne_copie_pas_image(self):
+        source = self.path("clip.mp4")
+        command = [
+            ffmpeg_tools.require_ffmpeg(), "-hide_banner", "-loglevel",
+            "error", "-y", "-f", "lavfi", "-i",
+            "testsrc=size=64x64:rate=10:duration=0.5", "-f", "lavfi", "-i",
+            "sine=frequency=440:duration=0.5", "-c:v", "libx264",
+            "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            "-shortest", source,
+        ]
+        subprocess.run(command, capture_output=True, timeout=120, check=False)
+        if not os.path.isfile(source):
+            self.skipTest("impossible de fabriquer la vidéo")
+        destination = self.path("audio.flac")
+        jobs.convert(source, destination, "flac", {"metadata": True})
+        self.assertIsNone(ffmpeg_tools.attached_picture(destination))
 
 
 class TestOutputPaths(unittest.TestCase):

@@ -241,6 +241,14 @@ class AudioPage(QWidget):
         row.setColumnStretch(0, 1)
         row.setColumnStretch(1, 1)
         settings.add_layout(row)
+        self.metadata_check = QCheckBox("Conserver les tags et la pochette")
+        self.metadata_check.setChecked(True)
+        self.metadata_check.setToolTip(
+            "Recopie le titre, l'artiste, l'album, l'année et la pochette "
+            "intégrée quand le format de sortie les accepte. Les tags d'un "
+            "projet Audacity sont repris quand ils existent.")
+        self.metadata_check.stateChanged.connect(self._options_changed)
+        settings.add(self.metadata_check)
         column.addWidget(settings)
 
         output = widgets.Card()
@@ -285,6 +293,7 @@ class AudioPage(QWidget):
             "depth": self.depth_combo.currentData(),
             "sample_rate": self.rate_combo.currentData(),
             "mono": self.mono_check.isChecked(),
+            "metadata": self.metadata_check.isChecked(),
         }
 
     def batch_template(self):
@@ -300,6 +309,8 @@ class AudioPage(QWidget):
             bits.append("%s Hz" % int(options["sample_rate"]))
         if options["mono"]:
             bits.append("mono")
+        if not options["metadata"]:
+            bits.append("sans tags")
         summary = "Page Audio · " + " · ".join(bits) if bits else "Page Audio"
         return batch.BatchTemplate("audio", self._format_key, summary, options)
 
@@ -307,6 +318,7 @@ class AudioPage(QWidget):
         audio_format = formats.get_format(self._format_key)
         self.bitrate_combo.setEnabled(audio_format.supports_bitrate)
         self.depth_combo.setEnabled(audio_format.supports_depth)
+        self.metadata_check.setEnabled(not self._busy)
         self.browse_output.setEnabled(not self._busy)
         self.convert_button.setEnabled(
             not self._busy and self._source is not None

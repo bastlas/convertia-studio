@@ -1,5 +1,24 @@
 # Journal des versions
 
+## 2.7.0 — 11 décembre 2026
+
+Métadonnées (lot 5) :
+
+- **images** : conservation de l'EXIF, du XMP, du profil ICC et de la
+  résolution ; orientation EXIF appliquée puis retirée pour éviter une double
+  rotation ; option « Supprimer la position GPS » (IFD GPS et XMP de
+  localisation) ;
+- **audio** : recopie des tags (titre, artiste, album, année…) et de la
+  pochette intégrée vers MP3, M4A/MP4/ALAC et FLAC quand le format les
+  accepte ; les tags d'un projet Audacity sont repris ;
+- **vidéo** : recopie des métadonnées et des chapitres, y compris en copie de
+  flux ;
+- options globales `--strip-metadata` et `--strip-gps`, cases correspondantes
+  dans les pages Image, Audio et Vidéo ; les réglages sont repris par le lot ;
+- les formats qui ne peuvent pas recevoir une pochette (OGG, Opus, WAV, AIFF)
+  conservent au moins leurs tags ;
+- tests des trois familles, 122 tests, version 2.7.0.
+
 ## 2.6.0 — 8 décembre 2026
 
 Accélération matérielle, phase 2 (lot 4) :

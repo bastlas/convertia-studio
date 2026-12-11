@@ -363,6 +363,38 @@ def _probe_with_ffmpeg(path, info):
     return info
 
 
+def attached_picture(path):
+    """Index de la pochette intégrée (attached_pic), ou ``None``.
+
+    Sert à distinguer une vraie piste vidéo d'une jaquette audio quand un
+    fichier MP4/MKV est converti comme de l'audio.
+    """
+    binary = ffprobe()
+    if binary is None:
+        return None
+    command = [binary, "-v", "error", "-print_format", "json",
+               "-show_streams", path]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   timeout=30, **hidden_window_kwargs())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0 or not completed.stdout:
+        return None
+    try:
+        streams = json.loads(completed.stdout).get("streams", [])
+    except json.JSONDecodeError:
+        return None
+    for stream in streams:
+        if (stream.get("codec_type") == "video"
+                and (stream.get("disposition") or {}).get("attached_pic")):
+            try:
+                return int(stream.get("index"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def probe(path):
     """Informations générales sur un fichier média (via ffprobe).
 

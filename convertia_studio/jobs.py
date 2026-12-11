@@ -262,8 +262,11 @@ def _convert_project(source, dest, fmt, options, progress, cancel=None):
             _report(progress, 0.6, message)
             _add_project_warning(project, message)
         try:
+            tags = dict(project.tags) if options.get("metadata", True) else {}
+            encode_options = dict(options)
+            encode_options["metadata_tags"] = tags
             formats.encode_samples(
-                dest, samples, rate, fmt.key, options,
+                dest, samples, rate, fmt.key, encode_options,
                 on_progress=lambda f, m: _report(progress, 0.6 + f * 0.4, m),
                 cancel=cancel)
         except formats.FormatError as error:

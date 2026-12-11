@@ -101,6 +101,12 @@ AIFF, WMA, MP4, MKV, WebM…).
 Tous les formats acceptent une fréquence de sortie imposée (44,1 / 48 / 96 kHz)
 et un mixage mono.
 
+La case **« Conserver les tags et la pochette »** recopie le titre, l'artiste,
+l'album, l'année et la pochette intégrée. MP3, M4A/MP4/ALAC et FLAC acceptent
+la pochette ; OGG, Opus, WAV et AIFF conservent au moins les tags. Les
+métadonnées d'un projet Audacity (titre, artiste…) sont reprises quand elles
+existent.
+
 ### Image
 
 **En entrée** : PNG, JPEG, WebP, HEIC/HEIF, AVIF, TIFF, BMP, GIF, ICO, ainsi
@@ -130,6 +136,11 @@ Les préréglages ajustent l'image dans le cadre en conservant ses proportions.
 La page affiche un aperçu du résultat (encodé aux réglages choisis, artefacts
 de compression compris), le poids estimé et l'écart avant / après ; la
 transparence est aplatie sur fond blanc pour les formats qui ne la gèrent pas.
+
+La case **« Conserver les métadonnées (EXIF, XMP) »** recopie la date,
+l'appareil, l'orientation corrigée et les données XMP (le profil ICC est
+toujours conservé). **« Supprimer la position GPS »** retire l'IFD GPS de
+l'EXIF ainsi que les paquets XMP qui contiennent encore une localisation.
 
 ### Vidéo
 
@@ -203,7 +214,8 @@ glisser-déposer d'un dossier sur la fenêtre) ouvre le traitement par lot :
    l'arborescence est conservée ;
 4. la conversion traite **plusieurs fichiers à la fois** (1 à 8, réglable,
    2 par défaut) avec une progression agrégée, le journal, l'annulation (y
-   compris les fichiers en cours) et un bilan (convertis / échecs).
+   compris les fichiers en cours) et un bilan (convertis / échecs) ; les
+   réglages de métadonnées des pages sont repris.
 
 Les fichiers source ne sont jamais écrasés : en cas de nom déjà pris, un
 suffixe `-2`, `-3`… est ajouté. Les extensions inconnues sont ignorées et
@@ -264,6 +276,7 @@ réglages de qualité. `--gpu` accepte `off`, `auto`, `vaapi`, `nvenc`, `qsv`
 ou `amf` (formats H.264/H.265 compatibles).
 Options communes : `-o/--output`, `-f/--format`, `--info`, `--list-formats`,
 `--list-image-formats`, `--list-video-formats`, `-q/--quiet`, `--force`,
+`--strip-metadata` (aucun tag/EXIF/chapitre), `--strip-gps` (images),
 `--version`.
 
 Depuis l'exécutable Windows (compilé sans console), la ligne de commande reste
@@ -299,7 +312,8 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - profil ICC conservé pour JPEG, PNG, WebP et AVIF ;
 - transparence conservée (PNG, WebP, AVIF, TIFF) ou aplatie sur fond blanc
   (JPEG, BMP) ;
-- les métadonnées EXIF (appareil, date…) ne sont pas recopiées ;
+- les métadonnées EXIF/XMP et la résolution sont conservées par défaut ;
+  l'orientation est normalisée, et la position GPS peut être supprimée ;
 - GIF et WebP animés : seule la première image est convertie ;
 - images de plus de 8 bits par canal ramenées à 8 bits ;
 - HEIC/HEIF en entrée comme en sortie ; les RAW en entrée seulement (le format
@@ -322,6 +336,7 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - audio AAC (MP4/MKV) ou Opus (WebM), copie de la piste source sans réencodage
   quand le conteneur l'accepte, ou suppression ;
 - extraction de l'image courante en PNG ;
+- conservation des métadonnées et des chapitres (option désactivable) ;
 - estimation du poids final comparée à la source, affinée par un court
   encodage d'échantillon (l'estimation heuristique s'affiche immédiatement) ;
 - **annulation** à tout moment (bouton ou fermeture de la fenêtre) : le
