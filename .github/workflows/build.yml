@@ -36,11 +36,33 @@ jobs:
           python -m pip install "pyinstaller>=6.10" "numpy>=1.26" "PySide6>=6.6" "Pillow>=11" "pillow-heif>=0.18" "rawpy>=0.21"
 
 
-      - name: Téléchargement de ffmpeg et ffprobe
+      - name: Téléchargement de ffmpeg (BtbN, repli gyan)
         shell: pwsh
         run: |
-          curl.exe -L --fail -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
-          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg
+          # BtbN et Linux utilisent le même build ; gyan reste un repli si
+          # GitHub est momentanément indisponible.
+          $urls = @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          )
+          $ok = $false
+          foreach ($url in $urls) {
+            if ($ok) { break }
+            Remove-Item ffmpeg.zip -ErrorAction SilentlyContinue
+            Remove-Item ffmpeg -Recurse -Force -ErrorAction SilentlyContinue
+            curl.exe -L --fail --retry 5 --retry-delay 10 --retry-all-errors -o ffmpeg.zip $url
+            if ($LASTEXITCODE -eq 0 -and (Test-Path ffmpeg.zip)) {
+              try {
+                Expand-Archive ffmpeg.zip -DestinationPath ffmpeg -Force
+                $ffmpeg = Get-ChildItem -Recurse -Filter ffmpeg.exe ffmpeg | Select-Object -First 1
+                $ffprobe = Get-ChildItem -Recurse -Filter ffprobe.exe ffmpeg | Select-Object -First 1
+                if ($ffmpeg -and $ffprobe) { $ok = $true }
+              } catch {
+                Write-Host "archive ffmpeg invalide : $($_.Exception.Message)"
+              }
+            }
+          }
+          if (-not $ok) { throw "téléchargement de ffmpeg impossible (BtbN et gyan)" }
           New-Item -ItemType Directory -Force bin | Out-Null
           Copy-Item (Get-ChildItem -Recurse -Filter ffmpeg.exe ffmpeg | Select-Object -First 1).FullName bin\
           Copy-Item (Get-ChildItem -Recurse -Filter ffprobe.exe ffmpeg | Select-Object -First 1).FullName bin\

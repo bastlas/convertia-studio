@@ -17,7 +17,9 @@ Métadonnées (lot 5) :
   dans les pages Image, Audio et Vidéo ; les réglages sont repris par le lot ;
 - les formats qui ne peuvent pas recevoir une pochette (OGG, Opus, WAV, AIFF)
   conservent au moins leurs tags ;
-- tests des trois familles, 122 tests, version 2.7.0.
+- tests des trois familles, 123 tests, version 2.7.0 ;
+- les builds Windows et Linux embarquent le même ffmpeg BtbN (VAAPI, AMF,
+  NVENC, QSV), avec repli gyan pour Windows si GitHub est indisponible.
 
 ## 2.6.0 — 8 décembre 2026
 
