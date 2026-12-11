@@ -104,6 +104,23 @@ class TestBatchPlan(unittest.TestCase):
         names = sorted(os.path.basename(entry.destination) for entry in entries)
         self.assertEqual(names, ["photo-2.webp", "photo.webp"])
 
+    def test_fichier_existant_ignore(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_image(os.path.join(root, "photo.jpg"))
+            output = os.path.join(root, "sortie")
+            existing = write_image(os.path.join(output, "photo.webp"))
+            os.utime(existing, None)
+            scan = batch.scan(root, recursive=False)
+            ignored = batch.build_entries(
+                scan, ["image"], {"image": "webp"}, root, output,
+                skip_existing=True)
+            self.assertEqual(ignored, [])
+            entries = batch.build_entries(
+                scan, ["image"], {"image": "webp"}, root, output)
+            self.assertTrue(entries)
+            self.assertNotEqual(entries[0].destination, existing)
+            self.assertTrue(entries[0].destination.endswith("photo-2.webp"))
+
     def test_fichier_existant_non_ecrase(self):
         os.makedirs(self.output, exist_ok=True)
         existing = os.path.join(self.output, "photo.webp")

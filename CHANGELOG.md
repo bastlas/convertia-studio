@@ -1,5 +1,22 @@
 # Journal des versions
 
+## 2.9.0 — 11 décembre 2026
+
+Confort du traitement par lot et veille (lot 6.1) :
+
+- **fichiers déjà convertis** : le lot compare la date de la sortie et de la
+  source ; si des sorties sont déjà à jour, une boîte propose de les ignorer
+  ou de convertir quand même. Les fichiers ignorés ne sont plus renommés en
+  `-2`, `-3`… ;
+- **maintien de l'éveil** pendant les conversions, les benchmarks et les
+  traitements de lot : inhibition `idle`/`sleep` via `systemd-inhibit` sous
+  Linux, `caffeinate` sous macOS et `SetThreadExecutionState` sous Windows,
+  avec un verrou partagé et relâché à la fin ;
+- **parallélisme** : le nombre de fichiers simultanés se choisit désormais
+  dans une liste 1 → 8, sans champ texte ni suffixe supprimable ;
+- tests du verrou d'éveil et du saut des sorties existantes, 134 tests,
+  version 2.9.0.
+
 ## 2.8.0 — 11 décembre 2026
 
 Pistes audio et sous-titres (lot 6) :

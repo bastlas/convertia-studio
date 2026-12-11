@@ -7,7 +7,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QSpinBox,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QVBoxLayout)
 
 from .. import batch
@@ -105,15 +105,17 @@ class BatchDialog(QDialog):
         parallel_caption = QLabel("Fichiers en parallèle")
         parallel_caption.setObjectName("SectionLabel")
         parallel_row.addWidget(parallel_caption)
-        self._parallel = QSpinBox()
-        self._parallel.setRange(1, 8)
-        self._parallel.setValue(2)
-        self._parallel.setSuffix(" à la fois")
+        self._parallel = QComboBox()
+        for number in range(1, 9):
+            self._parallel.addItem(str(number), number)
+        self._parallel.setCurrentIndex(1)
+        self._parallel.setFixedWidth(64)
         self._parallel.setToolTip(
             "Nombre de conversions simultanées. 1 = fichier par fichier. "
             "Augmentez pour les images et l'audio ; restez modeste pour de "
             "grosses vidéos (chaque encodage utilise déjà tous les cœurs).")
         parallel_row.addWidget(self._parallel)
+        parallel_row.addWidget(QLabel("fichiers à la fois"))
         parallel_row.addStretch(1)
         options.add_layout(parallel_row)
         output_row = QHBoxLayout()
@@ -333,11 +335,23 @@ class BatchDialog(QDialog):
         if not selected:
             self.console.warn("Aucun fichier à convertir.")
             return
-        entries = batch.build_entries(
+        all_entries = batch.build_entries(
             self._scan, selected, self._formats_by_kind(), self._folder,
             output, recursive=self._recursive.isChecked())
+        skip_entries = batch.build_entries(
+            self._scan, selected, self._formats_by_kind(), self._folder,
+            output, recursive=self._recursive.isChecked(), skip_existing=True)
+        entries = all_entries
+        already = len(all_entries) - len(skip_entries)
+        if already:
+            choice = self._ask_already_converted(already)
+            if choice is None:
+                return
+            if choice == "skip":
+                entries = skip_entries
         if not entries:
-            self.console.warn("Aucun fichier à convertir avec ces formats.")
+            self.console.warn("Aucun fichier à convertir : tout est déjà "
+                              "converti dans ce dossier de sortie.")
             return
         try:
             os.makedirs(output, exist_ok=True)
@@ -358,9 +372,9 @@ class BatchDialog(QDialog):
         self._set_controls(False)
         self._cancel.setVisible(True)
         self._cancel.setEnabled(True)
-        self._worker = BatchWorker(entries, settings,
-                                   concurrency=self._parallel.value(),
-                                   parent=self)
+        self._worker = BatchWorker(
+            entries, settings,
+            concurrency=int(self._parallel.currentData() or 1), parent=self)
         self._worker.itemStarted.connect(self._on_item_started)
         self._worker.itemProgress.connect(self._on_item_progress)
         self._worker.itemDone.connect(self._on_item_done)
@@ -376,6 +390,31 @@ class BatchDialog(QDialog):
     def _running_prefix(self):
         count = len(self._running)
         return "%d fichiers en cours · " % count if count > 1 else ""
+
+    def _ask_already_converted(self, count):
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Fichiers déjà convertis")
+        box.setText("%d fichier%s %s déjà présent%s dans le dossier de "
+                    "sortie."
+                    % (count, "s" if count > 1 else "",
+                       "semblent" if count > 1 else "semble",
+                       "s" if count > 1 else ""))
+        box.setInformativeText(
+            "Voulez-vous ignorer les fichiers déjà convertis et ne traiter "
+            "que les nouveaux ?")
+        ignore = box.addButton("Ignorer et continuer",
+                               QMessageBox.ButtonRole.AcceptRole)
+        convert = box.addButton("Convertir quand même",
+                                QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(ignore)
+        box.exec()
+        if box.clickedButton() is ignore:
+            return "skip"
+        if box.clickedButton() is convert:
+            return "all"
+        return None
 
     def _on_item_started(self, index, source):
         if 0 <= index < len(self._entries):

@@ -145,7 +145,7 @@ def scan(folder, recursive=False, exclude=()):
 
 
 def build_entries(scan_result, selected, formats_by_kind, source_root,
-                  output_root, recursive=False):
+                  output_root, recursive=False, skip_existing=False):
     """Construit la liste des conversions (noms uniques, sans écraser)."""
     source_root = os.path.abspath(source_root)
     output_root = os.path.abspath(output_root)
@@ -168,6 +168,12 @@ def build_entries(scan_result, selected, formats_by_kind, source_root,
             stem = os.path.splitext(os.path.basename(relative))[0]
             destination = os.path.join(output_root, relative_dir,
                                        stem + extension)
+            if skip_existing and os.path.exists(destination):
+                try:
+                    if os.path.getmtime(destination) >= os.path.getmtime(source):
+                        continue
+                except OSError:
+                    continue
             if (same_path(destination, source)
                     or normalize_path(destination) in planned
                     or os.path.exists(destination)):

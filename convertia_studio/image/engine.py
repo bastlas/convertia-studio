@@ -21,6 +21,7 @@ from PIL import Image, ImageOps, PngImagePlugin, UnidentifiedImageError
 
 from ..cancellation import Cancelled, is_cancelled
 from ..paths import same_path
+from ..wakelock import keep_awake
 from . import formats
 
 # HEIC/HEIF et RAW sont des dépendances facultatives, et l'import de rawpy
@@ -905,6 +906,7 @@ def estimate(path, settings, format_key, use_cache=True):
     return len(data), width, height
 
 
+@keep_awake
 def convert(source, dest, format_key, settings, progress=None, cancel=None,
             use_cache=True):
     """Convertit ``source`` vers ``dest`` et retourne un compte rendu."""

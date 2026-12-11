@@ -220,10 +220,15 @@ glisser-déposer d'un dossier sur la fenêtre) ouvre le traitement par lot :
    d'image, CRF / vitesse / audio de la vidéo, débit et profondeur de l'audio ;
 3. le dossier de sortie est libre (par défaut `<dossier>/converti`), et
    l'arborescence est conservée ;
-4. la conversion traite **plusieurs fichiers à la fois** (1 à 8, réglable,
-   2 par défaut) avec une progression agrégée, le journal, l'annulation (y
-   compris les fichiers en cours) et un bilan (convertis / échecs) ; les
-   réglages de métadonnées des pages sont repris.
+4. la conversion traite **plusieurs fichiers à la fois** (1 à 8, choisi dans
+   une liste, 2 par défaut) avec une progression agrégée, le journal,
+   l'annulation (y compris les fichiers en cours) et un bilan (convertis /
+   échecs) ; les réglages de métadonnées et de pistes des pages sont repris.
+
+Si le dossier de sortie contient déjà des fichiers **plus récents que leurs
+sources**, une boîte propose de les ignorer ou de les reconvertir. En mode
+« ignorer », les fichiers à jour ne sont pas renommés en `-2`, `-3`… et seuls
+les nouveaux fichiers sont traités.
 
 Les fichiers source ne sont jamais écrasés : en cas de nom déjà pris, un
 suffixe `-2`, `-3`… est ajouté. Les extensions inconnues sont ignorées et
@@ -350,6 +355,8 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
   quand le conteneur l'accepte, ou suppression ;
 - extraction de l'image courante en PNG ;
 - conservation des métadonnées et des chapitres (option désactivable) ;
+- **maintien de l'éveil** pendant l'encodage (systemd-inhibit, caffeinate ou
+  SetThreadExecutionState selon le système) ;
 - estimation du poids final comparée à la source, affinée par un court
   encodage d'échantillon (l'estimation heuristique s'affiche immédiatement) ;
 - **annulation** à tout moment (bouton ou fermeture de la fenêtre) : le

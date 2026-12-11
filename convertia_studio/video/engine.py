@@ -13,6 +13,7 @@ from .. import ffmpeg_tools
 from ..cancellation import Cancelled, is_cancelled
 from ..image.engine import human_size
 from ..paths import same_path
+from ..wakelock import keep_awake
 from . import formats, hardware as hardware_mod
 
 SPEED_PRESETS = {
@@ -926,6 +927,7 @@ def estimate_sample(info, format_key, settings, seconds=1.5, cancel=None):
     return max(0, int(sample_size * produced / sample_duration))
 
 
+@keep_awake
 def benchmark(info, format_key, settings, seconds=3.0, cancel=None,
               include_hardware=True, on_step=None):
     """Compare le processeur et les encodeurs H.265 matériels.
@@ -1017,6 +1019,7 @@ def grab_frame(path, seconds, dest):
     return dest
 
 
+@keep_awake
 def convert(source, dest, format_key, settings, progress=None, cancel=None):
     """Encode la vidéo et retourne un compte rendu."""
     source = os.fspath(source)

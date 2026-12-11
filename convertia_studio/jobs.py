@@ -22,6 +22,7 @@ from .audio import formats
 from .cancellation import Cancelled, is_cancelled
 from .audio.project import Aup4Error, Project, format_duration
 from .paths import same_path
+from .wakelock import keep_awake
 
 #: Extensions de fichiers audio « classiques » acceptées en entrée
 AUDIO_SUFFIXES = (
@@ -172,6 +173,7 @@ def default_output_path(source, format_key, directory=None):
     return candidate
 
 
+@keep_awake
 def convert(source, dest, format_key, options=None, progress=None, cancel=None):
     """Convertit ``source`` vers ``dest`` (écriture atomique, annulable).
 
