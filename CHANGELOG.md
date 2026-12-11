@@ -1,5 +1,23 @@
 # Journal des versions
 
+## 2.8.0 — 11 décembre 2026
+
+Pistes audio et sous-titres (lot 6) :
+
+- **plusieurs pistes audio** : sélection dans une boîte « Pistes audio /
+  sous-titres », conservation de la première par défaut, encodage au même
+  codec/débit ou copie de toutes les pistes compatibles ;
+- **sous-titres** : sélection des pistes, copie en MKV, conversion du texte en
+  `mov_text` pour MP4/MOV et en WebVTT pour WebM ; les sous-titres image (PGS,
+  DVD) restent réservés au MKV et sont signalés lorsqu'ils sont ignorés ;
+- langues, titres et dispositions « défaut »/« forcé » conservés ;
+- options `--audio-tracks`, `--all-audio`, `--sub-tracks`, `--all-subs` ;
+- estimation du poids et journal du lot adaptés au nombre de pistes ; les
+  avertissements de sous-titres ignorés remontent dans le bilan ;
+- la copie de flux accepte désormais plusieurs pistes audio et convertit les
+  sous-titres texte si le conteneur cible l'exige ;
+- tests multi-pistes MP4/WebM/MKV, 130 tests, version 2.8.0.
+
 ## 2.7.0 — 11 décembre 2026
 
 Métadonnées (lot 5) :

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import tempfile
@@ -40,6 +41,34 @@ class VideoTestCase(unittest.TestCase):
         if completed is None or completed.returncode != 0 \
                 or not os.path.isfile(cls.sample):
             raise unittest.SkipTest("impossible de fabriquer une vidéo de test")
+        cls.multi = os.path.join(cls._tmp.name, "multi.mkv")
+        fr = os.path.join(cls._tmp.name, "fr.srt")
+        en = os.path.join(cls._tmp.name, "en.srt")
+        with open(fr, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:01,000\nBonjour\n")
+        with open(en, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:01,000\nHello\n")
+        command = [
+            ffmpeg_tools.require_ffmpeg(), "-hide_banner", "-loglevel",
+            "error", "-y", "-f", "lavfi", "-i",
+            "testsrc=size=320x240:rate=25:duration=2", "-f", "lavfi", "-i",
+            "sine=frequency=440:duration=2", "-f", "lavfi", "-i",
+            "sine=frequency=880:duration=2", "-i", fr, "-i", en,
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
+            "-map", "4:s", "-c:v", "libx264", "-preset", "veryfast",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+            "-c:s", "srt", "-metadata:s:a:0", "language=fra",
+            "-metadata:s:a:0", "title=VF", "-metadata:s:a:1", "language=eng",
+            "-metadata:s:a:1", "title=VO", "-metadata:s:s:0", "language=fra",
+            "-metadata:s:s:1", "language=eng", "-t", "2", cls.multi,
+        ]
+        try:
+            completed = subprocess.run(command, capture_output=True, text=True,
+                                       timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            completed = None
+        if completed is None or completed.returncode != 0:
+            cls.multi = None
 
     @classmethod
     def tearDownClass(cls):
@@ -273,7 +302,8 @@ class VideoTestCase(unittest.TestCase):
         command = engine.build_command(info, self.path("x.mp4"), "mp4",
                                        settings)
         joined = " ".join(command)
-        self.assertIn("-c copy", joined)
+        self.assertIn("-c:v copy", joined)
+        self.assertIn("-c:a copy", joined)
         self.assertIn("-movflags +faststart", joined)
         self.assertNotIn("-crf", joined)
         self.assertNotIn("-vf", joined)
@@ -483,6 +513,106 @@ class VideoTestCase(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("AMD (VAAPI)", stream.getvalue())
         self.assertIn("/dev/dri/renderD128", stream.getvalue())
+
+    def _multi(self):
+        if not self.multi:
+            self.skipTest("vidéo multi-pistes indisponible")
+        return engine.describe(self.multi)
+
+    def test_pistes_multiples_detectees(self):
+        info = self._multi()
+        self.assertEqual(len(info.audio_tracks), 2)
+        self.assertEqual([track.language for track in info.audio_tracks],
+                         ["fra", "eng"])
+        self.assertEqual(len(info.subtitle_tracks), 2)
+        self.assertEqual([track.language for track in info.subtitle_tracks],
+                         ["fra", "eng"])
+        self.assertTrue(info.audio_tracks[0].default)
+
+    def test_commande_pistes_multiples(self):
+        info = self._multi()
+        settings = engine.VideoSettings(
+            audio_tracks=(0, 1), subtitle_tracks=(0, 1), crf=28)
+        command = engine.build_command(
+            info, self.path("multi.mp4"), "mp4", settings)
+        joined = " ".join(command)
+        self.assertIn("-map 0:a:0", joined)
+        self.assertIn("-map 0:a:1", joined)
+        self.assertIn("-map 0:s:0", joined)
+        self.assertIn("-map 0:s:1", joined)
+        self.assertIn("-c:s mov_text", joined)
+        self.assertTrue(engine.audio_tracks_copy_supported(
+            info, formats.get_format("mkv"), settings))
+
+    def test_conversion_mp4_multi_pistes(self):
+        info = self._multi()
+        destination = self.path("multi.mp4")
+        settings = engine.VideoSettings(
+            audio_tracks=(0, 1), subtitle_tracks=(0, 1), crf=30,
+            speed="fast", width=160, height=120)
+        engine.convert(info.path, destination, "mp4", settings)
+        data = self._probe_streams(destination)
+        codecs = [(stream["codec_type"], stream["codec_name"])
+                  for stream in data["streams"]]
+        self.assertEqual(sum(1 for kind, _ in codecs if kind == "audio"), 2)
+        self.assertEqual(sum(1 for kind, name in codecs
+                             if kind == "subtitle" and name == "mov_text"), 2)
+
+    def test_conversion_webm_sous_titres(self):
+        info = self._multi()
+        destination = self.path("multi.webm")
+        settings = engine.VideoSettings(
+            audio_tracks=(0, 1), subtitle_tracks=(0, 1), crf=35,
+            speed="fast", width=160, height=120)
+        engine.convert(info.path, destination, "webm", settings)
+        data = self._probe_streams(destination)
+        self.assertEqual(sum(1 for stream in data["streams"]
+                             if stream["codec_name"] == "webvtt"), 2)
+
+    def test_copie_toutes_pistes(self):
+        info = self._multi()
+        destination = self.path("multi-copie.mkv")
+        settings = engine.VideoSettings(
+            copy=True, audio_mode="copy", audio_tracks=(0, 1),
+            subtitle_tracks=(0, 1))
+        engine.convert(info.path, destination, "mkv", settings)
+        data = self._probe_streams(destination)
+        self.assertEqual(sum(1 for stream in data["streams"]
+                             if stream["codec_type"] == "audio"), 2)
+        self.assertEqual(sum(1 for stream in data["streams"]
+                             if stream["codec_type"] == "subtitle"), 2)
+
+    def test_cli_pistes_audio_et_sous_titres(self):
+        self._multi()
+        destination = self.path("cli-multi.mp4")
+        code = cli.main(["--video", self.multi, "-f", "mp4",
+                         "--all-audio", "--all-subs", "--resize", "160x120",
+                         "-o", destination, "--force", "--quiet"])
+        self.assertEqual(code, 0)
+        data = self._probe_streams(destination)
+        self.assertEqual(sum(1 for stream in data["streams"]
+                             if stream["codec_type"] == "audio"), 2)
+        self.assertEqual(sum(1 for stream in data["streams"]
+                             if stream["codec_type"] == "subtitle"), 2)
+
+    def test_sous_titres_image_ignores_en_mp4(self):
+        from dataclasses import replace
+
+        info = self._multi()
+        info = replace(info, subtitle_tracks=[engine.SubtitleTrack(
+            index=0, codec="hdmv_pgs_subtitle", language="fra")])
+        settings = engine.VideoSettings(subtitle_tracks=(0,))
+        tracks, codec, warnings = engine.subtitle_plan(info, "mp4", settings)
+        self.assertEqual(tracks, [])
+        self.assertIsNone(codec)
+        self.assertTrue(warnings)
+
+    def _probe_streams(self, path):
+        command = [ffmpeg_tools.ffprobe(), "-v", "error", "-print_format",
+                   "json", "-show_streams", path]
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   timeout=60)
+        return json.loads(completed.stdout or "{}")
 
     def test_copie_audio_selon_conteneur(self):
         info = engine.describe(self.sample)

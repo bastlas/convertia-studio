@@ -26,6 +26,69 @@ class VideoError(Exception):
     """Erreur de traitement vidéo (message destiné à l'utilisateur)."""
 
 
+#: Codecs de sous-titres image (non convertibles en texte).
+BITMAP_SUBTITLES = ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle",
+                    "xsub", "dvb_teletext")
+
+
+@dataclass
+class AudioTrack:
+    """Une piste audio du fichier source."""
+
+    index: int
+    codec: str | None
+    channels: int | None
+    bitrate: int | None
+    language: str | None = None
+    title: str | None = None
+    default: bool = False
+
+    @property
+    def label(self):
+        parts = [(self.codec or "?").upper()]
+        if self.channels:
+            parts.append("%d canal%s" % (self.channels,
+                                         "x" if self.channels > 1 else ""))
+        if self.language:
+            parts.append(self.language)
+        if self.title:
+            parts.append(self.title)
+        if self.default:
+            parts.append("défaut")
+        return " · ".join(parts)
+
+
+@dataclass
+class SubtitleTrack:
+    """Une piste de sous-titres du fichier source."""
+
+    index: int
+    codec: str | None
+    language: str | None = None
+    title: str | None = None
+    default: bool = False
+    forced: bool = False
+
+    @property
+    def bitmap(self):
+        return (self.codec or "") in BITMAP_SUBTITLES
+
+    @property
+    def label(self):
+        parts = [(self.codec or "?").upper()]
+        if self.language:
+            parts.append(self.language)
+        if self.title:
+            parts.append(self.title)
+        if self.forced:
+            parts.append("forcé")
+        if self.default:
+            parts.append("défaut")
+        if self.bitmap:
+            parts.append("image")
+        return " · ".join(parts)
+
+
 @dataclass
 class VideoInfo:
     path: str
@@ -42,6 +105,8 @@ class VideoInfo:
     container: str
     has_audio: bool
     rotation: int = 0
+    audio_tracks: list = field(default_factory=list)
+    subtitle_tracks: list = field(default_factory=list)
     details: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
 
@@ -88,6 +153,8 @@ class VideoSettings:
     end: float | None = None
     audio_mode: str = "auto"         # auto / copy / none
     audio_bitrate: str | None = None
+    audio_tracks: tuple | None = None   # None = première piste
+    subtitle_tracks: tuple = ()         # indices relatifs (0:s:n)
     copy: bool = False               # remux sans réencodage
     gpu: str = "off"                 # off / auto / vaapi / nvenc / qsv / amf
     metadata: bool = True            # métadonnées et chapitres
@@ -220,8 +287,11 @@ def describe(path):
                  None)
     if video is None:
         raise VideoError("aucune piste vidéo dans ce fichier")
-    audio = next((stream for stream in streams
-                  if stream.get("codec_type") == "audio"), None)
+    audio_streams = [stream for stream in streams
+                     if stream.get("codec_type") == "audio"]
+    subtitle_streams = [stream for stream in streams
+                        if stream.get("codec_type") == "subtitle"]
+    audio = audio_streams[0] if audio_streams else None
     container = data.get("format", {})
     duration = _fraction(container.get("duration"))
     if duration is None:
@@ -248,6 +318,28 @@ def describe(path):
         except (TypeError, ValueError):
             audio_bitrate = None
 
+    audio_tracks = []
+    for index, stream in enumerate(audio_streams):
+        tags = stream.get("tags") or {}
+        try:
+            track_bitrate = int(stream.get("bit_rate") or 0) or None
+        except (TypeError, ValueError):
+            track_bitrate = None
+        audio_tracks.append(AudioTrack(
+            index=index, codec=stream.get("codec_name"),
+            channels=stream.get("channels"), bitrate=track_bitrate,
+            language=tags.get("language"), title=tags.get("title"),
+            default=bool((stream.get("disposition") or {}).get("default"))))
+    subtitle_tracks = []
+    for index, stream in enumerate(subtitle_streams):
+        tags = stream.get("tags") or {}
+        disposition = stream.get("disposition") or {}
+        subtitle_tracks.append(SubtitleTrack(
+            index=index, codec=stream.get("codec_name"),
+            language=tags.get("language"), title=tags.get("title"),
+            default=bool(disposition.get("default")),
+            forced=bool(disposition.get("forced"))))
+
     details = [
         "%s · %d × %d px · %s"
         % (formats_label(container.get("format_name"), path), width, height,
@@ -256,15 +348,16 @@ def describe(path):
             (video.get("codec_name") or "?").upper(), format_duration(duration),
             " · %s" % _bitrate_label(bit_rate) if bit_rate else ""),
     ]
-    if audio:
-        details.append("Audio %s · %d canal%s · %s"
-                       % ((audio.get("codec_name") or "?").upper(),
-                          audio.get("channels") or 0,
-                          "x" if (audio.get("channels") or 0) > 1 else "",
-                          _bitrate_label(audio_bitrate) if audio_bitrate
-                          else "débit inconnu"))
+    if audio_tracks:
+        for number, track in enumerate(audio_tracks, 1):
+            details.append("Audio %d · %s · %s"
+                           % (number, track.label,
+                              _bitrate_label(track.bitrate)
+                              if track.bitrate else "débit inconnu"))
     else:
         details.append("Aucune piste audio")
+    for number, track in enumerate(subtitle_tracks, 1):
+        details.append("Sous-titres %d · %s" % (number, track.label))
 
     warnings = []
     if duration is None:
@@ -284,8 +377,9 @@ def describe(path):
         audio_channels=(audio.get("channels") if audio else None),
         audio_bitrate=audio_bitrate, bit_rate=bit_rate or None, size=size,
         container=formats_label(container.get("format_name"), path),
-        has_audio=audio is not None, rotation=rotation, details=details,
-        warnings=warnings)
+        has_audio=audio is not None, rotation=rotation,
+        audio_tracks=audio_tracks, subtitle_tracks=subtitle_tracks,
+        details=details, warnings=warnings)
 
 
 def formats_label(name, path=None):
@@ -454,6 +548,65 @@ def audio_copy_supported(info, fmt):
     return allowed is None or not allowed or info.audio_codec in allowed
 
 
+def selected_audio_tracks(info, settings):
+    """Pistes audio retenues (première par défaut)."""
+    if not info.has_audio or settings.audio_mode == "none":
+        return []
+    if settings.audio_tracks is None:
+        return list(info.audio_tracks[:1])
+    return [info.audio_tracks[index] for index in settings.audio_tracks
+            if isinstance(index, int) and 0 <= index < len(info.audio_tracks)]
+
+
+def selected_subtitle_tracks(info, settings):
+    """Pistes de sous-titres retenues."""
+    return [info.subtitle_tracks[index] for index in settings.subtitle_tracks
+            if isinstance(index, int) and 0 <= index < len(info.subtitle_tracks)]
+
+
+def subtitle_plan(info, format_key, settings):
+    """Pistes de sous-titres à écrire et codec cible.
+
+    Matroska copie tout. MP4/MOV convertissent le texte en mov_text et WebM en
+    WebVTT ; les sous-titres image sont ignorés dans ces deux conteneurs.
+    """
+    tracks = selected_subtitle_tracks(info, settings)
+    if not tracks:
+        return [], None, []
+    container = formats.get_format(format_key).container
+    if container == "matroska":
+        return tracks, "copy", []
+    if container in ("mp4", "mov"):
+        codec = "mov_text"
+    elif container == "webm":
+        codec = "webvtt"
+    else:
+        return [], None, ["sous-titres non gérés pour ce conteneur"]
+    kept = [track for track in tracks if not track.bitmap]
+    dropped = [track for track in tracks if track.bitmap]
+    warnings = []
+    if dropped:
+        warnings.append(
+            "%d piste%s de sous-titres image ignorée%s par %s"
+            % (len(dropped), "s" if len(dropped) > 1 else "",
+               "s" if len(dropped) > 1 else "",
+               formats.get_format(format_key).label))
+    if not kept:
+        return [], None, warnings
+    return kept, codec, warnings
+
+
+def audio_tracks_copy_supported(info, fmt, settings):
+    """Vrai si toutes les pistes audio retenues peuvent être copiées."""
+    tracks = selected_audio_tracks(info, settings)
+    if not tracks:
+        return True
+    allowed = fmt.audio_copy_codecs
+    return all(track.codec and (allowed is None or not allowed
+                                or track.codec in allowed)
+               for track in tracks)
+
+
 def copy_available(info, format_key, settings):
     """Vrai si les flux peuvent être copiés sans réencodage."""
     fmt = formats.get_format(format_key)
@@ -474,7 +627,8 @@ def copy_compatible(info, format_key, settings):
     if not copy_available(info, format_key, settings):
         return False
     if info.has_audio and settings.audio_mode != "none":
-        return audio_copy_supported(info, formats.get_format(format_key))
+        return audio_tracks_copy_supported(info, formats.get_format(format_key),
+                                           settings)
     return True
 
 
@@ -562,16 +716,32 @@ def build_command(info, dest, format_key, settings,
         command += ["-t", "%.3f" % max(0.05, produced)]
 
     command += ["-map", "0:v:0"]
-    if settings.audio_mode != "none" and info.has_audio:
-        command += ["-map", "0:a:0?"]
+    audio_tracks = selected_audio_tracks(info, settings)
+    for track in audio_tracks:
+        command += ["-map", "0:a:%d" % track.index]
+    sub_tracks, sub_codec, _sub_warnings = subtitle_plan(
+        info, format_key, settings)
+    for track in sub_tracks:
+        command += ["-map", "0:s:%d" % track.index]
     if settings.metadata:
         command += ["-map_metadata", "0", "-map_chapters", "0"]
     else:
         command += ["-map_metadata", "-1", "-map_chapters", "-1"]
     if settings.copy:
-        command += ["-c", "copy"]
-        if settings.audio_mode == "none" or not info.has_audio:
+        command += ["-c:v", "copy"]
+        if audio_tracks:
+            command += ["-c:a", "copy"]
+        else:
             command += ["-an"]
+        if sub_tracks:
+            command += ["-c:s", sub_codec]
+            for index, track in enumerate(sub_tracks):
+                if track.default:
+                    command += ["-disposition:s:%d" % index, "default"]
+                if track.forced:
+                    command += ["-disposition:s:%d" % index, "forced"]
+        else:
+            command += ["-sn"]
         if fmt.container in ("mp4", "mov"):
             command += ["-movflags", "+faststart"]
         command += ["-f", fmt.container, "-progress", "pipe:1", "-nostats",
@@ -607,9 +777,10 @@ def build_command(info, dest, format_key, settings,
             if fmt.video_codec == "libx265":
                 command += ["-tag:v", "hvc1"]
 
-    if settings.audio_mode == "none" or not info.has_audio:
+    if not audio_tracks:
         command += ["-an"]
-    elif settings.audio_mode == "copy" and audio_copy_supported(info, fmt) \
+    elif settings.audio_mode == "copy" \
+            and audio_tracks_copy_supported(info, fmt, settings) \
             and abs(float(settings.speed_factor or 1.0) - 1.0) < 1e-6:
         command += ["-c:a", "copy"]
     else:
@@ -617,6 +788,16 @@ def build_command(info, dest, format_key, settings,
                     "-b:a", settings.audio_bitrate or fmt.default_audio_bitrate]
         if abs(float(settings.speed_factor or 1.0) - 1.0) > 1e-6:
             command += ["-filter:a", _tempo_chain(settings.speed_factor)]
+
+    if sub_tracks:
+        command += ["-c:s", sub_codec]
+        for index, track in enumerate(sub_tracks):
+            if track.default:
+                command += ["-disposition:s:%d" % index, "default"]
+            if track.forced:
+                command += ["-disposition:s:%d" % index, "forced"]
+    else:
+        command += ["-sn"]
 
     if fmt.container in ("mp4", "mov"):
         command += ["-movflags", "+faststart"]
@@ -636,9 +817,14 @@ def estimate_size(info, format_key, settings):
             size = info.size * duration / info.duration
         else:
             size = info.size
-        if (settings.audio_mode == "none" and info.audio_bitrate
-                and duration):
-            size -= info.audio_bitrate * duration / 8.0
+        if settings.audio_mode == "none":
+            removed = sum(track.bitrate or 0 for track in info.audio_tracks)
+            size -= removed * duration / 8.0
+        else:
+            selected = selected_audio_tracks(info, settings)
+            kept = sum(track.bitrate or 0 for track in selected)
+            total = sum(track.bitrate or 0 for track in info.audio_tracks)
+            size -= (total - kept) * duration / 8.0
         return max(0, int(size))
 
     fmt = formats.get_format(format_key)
@@ -651,16 +837,18 @@ def estimate_size(info, format_key, settings):
     factor = 2.0 ** ((default - settings.crf) / 6.0)
     video_bps = max(1.0, width * height * fps * bits_per_pixel * factor)
     audio_bps = 0.0
-    if settings.audio_mode != "none" and info.has_audio:
+    tracks = selected_audio_tracks(info, settings)
+    if tracks:
         if settings.audio_mode == "copy":
-            audio_bps = float(info.audio_bitrate or 128000)
+            audio_bps = float(sum(track.bitrate or 128000
+                                  for track in tracks))
         else:
             bitrate = (settings.audio_bitrate
                        or fmt.default_audio_bitrate).rstrip("k")
             try:
-                audio_bps = float(bitrate) * 1000.0
+                audio_bps = float(bitrate) * 1000.0 * len(tracks)
             except ValueError:
-                audio_bps = 128000.0
+                audio_bps = 128000.0 * len(tracks)
     return int((video_bps + audio_bps) * duration / 8.0)
 
 
@@ -857,6 +1045,13 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
     fallback = bool(hardware_warning)
     if hardware_warning:
         warnings.append(hardware_warning)
+    audio_tracks = selected_audio_tracks(info, settings)
+    if (settings.audio_mode != "none" and info.has_audio
+            and not audio_tracks):
+        warnings.append("aucune piste audio valide sélectionnée")
+    _sub_tracks, _sub_codec, subtitle_warnings = subtitle_plan(
+        info, format_key, settings)
+    warnings.extend(subtitle_warnings)
     produced = settings.duration(info.duration)
     width, height = target_size(info, settings)
     if width * height > formats.MAX_VIDEO_PIXELS:

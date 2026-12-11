@@ -17,6 +17,7 @@ from ...image import engine as image_engine
 from ...video import engine, formats
 from .. import theme, widgets
 from ..gpu_benchmark import BenchmarkDialog
+from ..track_dialog import TrackDialog
 from ..worker import (HardwareProbeWorker, VideoBenchmarkWorker,
                       VideoConvertWorker, VideoDescribeWorker,
                       VideoEstimateWorker, VideoThumbWorker)
@@ -140,6 +141,8 @@ class VideoPage(QWidget):
         self._gpu_requested = False
         self._benchmark_worker = None
         self._benchmarking = False
+        self._audio_tracks = None
+        self._subtitle_tracks = ()
 
         self.setAcceptDrops(True)
         self._build()
@@ -403,6 +406,17 @@ class VideoPage(QWidget):
         self.audio_combo.currentIndexChanged.connect(self._settings_changed)
         settings.add_layout(self._row("Audio", self.audio_combo))
 
+        self.track_button = widgets.small_ghost(
+            "Pistes audio / sous-titres…", "audio")
+        self.track_button.setToolTip(
+            "Choisir les pistes audio et les sous-titres à conserver.")
+        self.track_button.clicked.connect(self._choose_tracks)
+        settings.add(self.track_button)
+        self.track_summary = QLabel("")
+        self.track_summary.setObjectName("Faint")
+        self.track_summary.setWordWrap(True)
+        settings.add(self.track_summary)
+
         self.gpu_combo = QComboBox()
         self.gpu_combo.addItem("Processeur (CPU)", "off")
         self.gpu_combo.addItem("Détection…", None)
@@ -561,6 +575,8 @@ class VideoPage(QWidget):
             crf=self.crf_slider.value(),
             speed=self.speed_combo.currentData() or "balanced",
             audio_mode=audio_mode, audio_bitrate=audio_bitrate,
+            audio_tracks=self._audio_tracks,
+            subtitle_tracks=self._subtitle_tracks,
             gpu=(self.gpu_combo.currentData() or "off")
             if engine.hardware_codec(self._format_key) else "off",
             metadata=self.metadata_check.isChecked())
@@ -577,6 +593,11 @@ class VideoPage(QWidget):
             summary += " · " + self.gpu_combo.currentText()
         if not settings.metadata:
             summary += " · sans métadonnées"
+        if self._info is not None:
+            audio = len(self._selected_audio())
+            subs = len(self._subtitle_tracks)
+            if audio != 1 or subs:
+                summary += " · %d audio / %d sous-titres" % (audio, subs)
         return batch.BatchTemplate("video", self._format_key, summary, settings)
 
     def _settings(self):
@@ -599,6 +620,8 @@ class VideoPage(QWidget):
             end=end,
             audio_mode=audio_mode, audio_bitrate=audio_bitrate,
             copy=self.copy_check.isChecked(),
+            audio_tracks=self._audio_tracks,
+            subtitle_tracks=self._subtitle_tracks,
             gpu=(self.gpu_combo.currentData() or "off")
             if engine.hardware_codec(self._format_key) else "off",
             metadata=self.metadata_check.isChecked())
@@ -717,11 +740,17 @@ class VideoPage(QWidget):
         if not active:
             return
         video_format = formats.get_format(self._format_key)
-        if (self._info and self._info.has_audio
-                and not engine.audio_copy_supported(self._info, video_format)):
-            message = ("La piste audio %s n'est pas acceptée par %s : elle "
-                       "sera supprimée." % (self._info.audio_codec,
-                                            video_format.label))
+        tracks = self._selected_audio()
+        copy_ok = engine.audio_tracks_copy_supported(
+            self._info, video_format,
+            engine.VideoSettings(audio_tracks=self._audio_tracks)) \
+            if self._info else False
+        if tracks and not copy_ok:
+            message = ("Les pistes audio (%s) ne sont pas acceptées par %s : "
+                       "elles seront supprimées."
+                       % (", ".join((track.codec or "?").upper()
+                                    for track in tracks),
+                          video_format.label))
         else:
             message = ("Flux copiés sans réencodage : qualité intacte et "
                        "conversion quasi instantanée. La découpe est alignée "
@@ -836,6 +865,44 @@ class VideoPage(QWidget):
             "d'échec." % (engine.hardware_codec_label(self._gpu_codec()),
                           encoder.label))
 
+    def _selected_audio(self):
+        if self._info is None:
+            return []
+        return engine.selected_audio_tracks(
+            self._info, engine.VideoSettings(audio_tracks=self._audio_tracks))
+
+    def _update_track_summary(self):
+        if self._info is None:
+            self.track_summary.setText("")
+            return
+        audio = self._selected_audio()
+        parts = ["%d piste%s audio"
+                 % (len(audio), "s" if len(audio) > 1 else "")]
+        if self._subtitle_tracks:
+            parts.append("%d sous-titre%s"
+                         % (len(self._subtitle_tracks),
+                            "s" if len(self._subtitle_tracks) > 1 else ""))
+        else:
+            parts.append("aucun sous-titre")
+        warnings = engine.subtitle_plan(
+            self._info, self._format_key, self._settings())[2]
+        if warnings:
+            parts.append(warnings[0])
+        self.track_summary.setText(" · ".join(parts))
+
+    def _choose_tracks(self):
+        if self._info is None:
+            return
+        dialog = TrackDialog(self._info, self._audio_tracks,
+                             self._subtitle_tracks, self._format_key,
+                             parent=self)
+        if dialog.exec():
+            self._audio_tracks, self._subtitle_tracks = dialog.selections()
+            self._update_track_summary()
+            self._refresh_audio_combo()
+            self._refresh_controls()
+            self._settings_changed()
+
     def _settings_changed(self, *_args):
         if not self._info or self._busy:
             return
@@ -916,7 +983,9 @@ class VideoPage(QWidget):
                                    and self._copy_possible())
         self.metadata_check.setEnabled(not locked)
         self.audio_combo.setEnabled(has_source and not locked
-                                    and self._info.has_audio)
+                                    and bool(self._selected_audio()))
+        self.track_button.setEnabled(has_source and not locked)
+        self._update_track_summary()
         gpu_available = (has_source and not locked and not copy_checked
                          and self._gpu_codec() is not None
                          and bool(self._gpu_candidates()))
@@ -1005,16 +1074,21 @@ class VideoPage(QWidget):
         speed_factor = float(self.speed_factor_combo.currentData() or 1.0)
         self.audio_combo.blockSignals(True)
         self.audio_combo.clear()
-        if self._info is not None and not self._info.has_audio:
+        tracks = self._selected_audio()
+        if not tracks:
             self.audio_combo.addItem("Aucune piste audio", ("none", None))
             self.audio_combo.blockSignals(False)
             return
+        copy_ok = (self._info is not None
+                   and engine.audio_tracks_copy_supported(
+                       self._info, video_format,
+                       engine.VideoSettings(audio_tracks=self._audio_tracks)))
+        copy_label = ("Copier les pistes source" if len(tracks) > 1
+                      else "Copier la piste source")
         copy_mode = self.copy_check.isChecked()
         if copy_mode:
-            if (self._info is not None
-                    and engine.audio_copy_supported(self._info, video_format)):
-                self.audio_combo.addItem("Copier la piste source",
-                                         ("copy", None))
+            if copy_ok:
+                self.audio_combo.addItem(copy_label, ("copy", None))
             self.audio_combo.addItem("Sans audio", ("none", None))
         else:
             codec = ("Opus" if video_format.audio_codec == "libopus"
@@ -1022,11 +1096,8 @@ class VideoPage(QWidget):
             for bitrate in video_format.audio_bitrates:
                 self.audio_combo.addItem("%s %s kb/s" % (codec, bitrate[:-1]),
                                          ("auto", bitrate))
-            if (self._info is not None
-                    and engine.audio_copy_supported(self._info, video_format)
-                    and abs(speed_factor - 1.0) < 1e-6):
-                self.audio_combo.addItem("Copier la piste source",
-                                         ("copy", None))
+            if copy_ok and abs(speed_factor - 1.0) < 1e-6:
+                self.audio_combo.addItem(copy_label, ("copy", None))
             self.audio_combo.addItem("Sans audio", ("none", None))
         target = video_format.default_audio_bitrate
         index = -1
@@ -1103,6 +1174,8 @@ class VideoPage(QWidget):
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)
         self._info = info
+        self._audio_tracks = None
+        self._subtitle_tracks = ()
         self._loading = True
         self.copy_check.setChecked(False)
         self._loading = False
@@ -1339,6 +1412,8 @@ class VideoPage(QWidget):
         if worker is self._benchmark_worker:
             self._benchmark_worker = None
         self._benchmarking = False
+        self._audio_tracks = None
+        self._subtitle_tracks = ()
         self._refresh_controls()
 
     # -- comparaison et conversion ----------------------------------------
@@ -1374,7 +1449,8 @@ class VideoPage(QWidget):
                            theme.COLORS["red"])
             return
         video_format = formats.get_format(self._format_key)
-        warnings = []
+        warnings = list(engine.subtitle_plan(
+            self._info, self._format_key, self._settings())[2])
         if os.path.exists(destination):
             warnings.append("%s existe déjà : il sera remplacé."
                             % os.path.basename(destination))

@@ -414,6 +414,9 @@ class BatchDialog(QDialog):
                         % (os.path.basename(entry.source),
                            batch.size_label(size) if size else "converti",
                            detail))
+        for warning in result.get("warnings") or []:
+            self.console.warn("%s : %s"
+                              % (os.path.basename(entry.source), warning))
 
     def _on_item_failed(self, index, message):
         self._finish_item(index)

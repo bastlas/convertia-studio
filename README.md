@@ -167,7 +167,15 @@ commande) remuxe la vidéo sans la réencoder lorsque le codec source est
 accepté par le conteneur cible : conversion quasi instantanée et qualité
 intacte. Les réglages de taille, cadence, rotation, vitesse et qualité sont
 alors ignorés ; la découpe reste possible mais se cale sur les images clés, et
-la piste audio est retirée si le conteneur ne l'accepte pas.
+les pistes audio ou sous-titres incompatibles sont retirées ou signalées.
+
+Le bouton **« Pistes audio / sous-titres… »** permet de choisir les pistes à
+conserver. Par défaut, la première piste audio est gardée et aucun sous-titre
+n'est inclus. Les pistes audio retenues sont toutes encodées avec le codec et
+le débit choisis, ou copiées si elles sont compatibles. Les sous-titres texte
+sont copiés en MKV, convertis en `mov_text` en MP4/MOV et en WebVTT en WebM ;
+les sous-titres image (PGS, DVD) ne sont disponibles qu'en MKV. Les langues,
+titres et indicateurs « défaut »/« forcé » sont conservés.
 
 La page montre une vignette à la position choisie, le poids estimé avant /
 après (affiné par un court encodage d'échantillon) et permet d'**extraire
@@ -249,6 +257,10 @@ python3 -m convertia_studio --video clip.mov -f webm --crf 32 \
 # remux rapide sans réencodage (MKV accepte le H.264/AAC source)
 python3 -m convertia_studio --video film.mp4 -f mkv --copy -o film.mkv
 
+# garder toutes les pistes audio et les sous-titres texte
+python3 -m convertia_studio --video film.mkv -f mp4 --all-audio --all-subs \
+    -o film-multipistes.mp4
+
 # matériel : liste les backends, compare-les puis encode avec AMD VAAPI
 python3 -m convertia_studio --list-gpu
 python3 -m convertia_studio --video film.mkv --benchmark --end 3
@@ -269,11 +281,12 @@ Options audio : `-b/--bitrate`, `--depth`, `--sample-rate`, `--mono`.
 Options image : `-Q/--quality`, `--resize`, `--crop`, `--rotate`, `--flip-h`,
 `--flip-v`.
 Options vidéo (avec `--video`) : `--crf`, `--video-speed`, `--start`, `--end`,
-`--fps`, `--speed`, `--fill`, `--no-audio`, `--audio-copy`, `--copy`,
-`--audio-bitrate`, `--resize`, `--rotate`, `--gpu`, `--list-gpu`,
-`--benchmark`. `--copy` est incompatible avec les transformations et les
-réglages de qualité. `--gpu` accepte `off`, `auto`, `vaapi`, `nvenc`, `qsv`
-ou `amf` (formats H.264/H.265 compatibles).
+`--fps`, `--speed`, `--fill`, `--no-audio`, `--audio-tracks`, `--all-audio`,
+`--audio-copy`, `--copy`, `--sub-tracks`, `--all-subs`, `--audio-bitrate`,
+`--resize`, `--rotate`, `--gpu`, `--list-gpu`, `--benchmark`. `--copy` est
+incompatible avec les transformations et les réglages de qualité. `--gpu`
+accepte `off`, `auto`, `vaapi`, `nvenc`, `qsv` ou `amf` (formats H.264/H.265
+compatibles).
 Options communes : `-o/--output`, `-f/--format`, `--info`, `--list-formats`,
 `--list-image-formats`, `--list-video-formats`, `-q/--quiet`, `--force`,
 `--strip-metadata` (aucun tag/EXIF/chapitre), `--strip-gps` (images),
@@ -349,10 +362,10 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
   réglage QP/CQ, repli processeur automatique et benchmark intégré ; les
   autres codecs (VP9, AV1) restent logiciels.
 
-Limites actuelles : une seule piste vidéo et une seule piste audio (la
-première), pas de sous-titres ni de chapitres ajoutés, pas de conversion HDR →
-SDR ni de stabilisation ; la vitesse modifie le son avec `atempo` (qualité
-correcte entre 0,5× et 2×).
+Limites actuelles : une seule piste vidéo, pas de sous-titres incrustés
+(burn-in), pas de conversion HDR → SDR ni de stabilisation ; les sous-titres
+image ne sont conservés qu'en MKV. La vitesse modifie le son avec `atempo`
+(qualité correcte entre 0,5× et 2×).
 
 ## Ce qui n'est pas restitué (audio)
 

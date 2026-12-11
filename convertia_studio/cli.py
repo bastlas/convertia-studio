@@ -101,7 +101,15 @@ def build_parser():
     parser.add_argument("--fill", action="store_true",
                         help="remplir le cadre vidéo en rognant les bords")
     parser.add_argument("--no-audio", action="store_true",
-                        help="supprime la piste audio vidéo")
+                        help="supprime les pistes audio vidéo")
+    parser.add_argument("--audio-tracks", metavar="LISTE",
+                        help="pistes audio à garder (ex. 0,2 ; défaut : 0)")
+    parser.add_argument("--all-audio", action="store_true",
+                        help="garde toutes les pistes audio")
+    parser.add_argument("--sub-tracks", metavar="LISTE",
+                        help="pistes de sous-titres à garder (ex. 0,1)")
+    parser.add_argument("--all-subs", action="store_true",
+                        help="garde tous les sous-titres")
     parser.add_argument("--copy", action="store_true",
                         help="copier les flux sans réencodage (remux) ; "
                              "incompatible avec les transformations")
@@ -318,6 +326,28 @@ def _convert_image(args):
     return 0
 
 
+def _track_indices(text, total, label):
+    if not text:
+        return None if label == "audio" else ()
+    if total <= 0:
+        raise ValueError("aucune piste %s dans ce fichier" % label)
+    indices = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            index = int(part)
+        except ValueError as error:
+            raise ValueError("piste %s invalide : %r" % (label, part)) from error
+        if not 0 <= index < total:
+            raise ValueError("piste %s %d hors limites (0 à %d)"
+                             % (label, index, total - 1))
+        if index not in indices:
+            indices.append(index)
+    return tuple(indices)
+
+
 def _parse_crop(text):
     if not text:
         return None
@@ -422,6 +452,20 @@ def _convert_video(args):
               % (video_format.crf_min, video_format.crf_max,
                  video_format.label), file=sys.stderr)
         return 2
+    try:
+        audio_tracks = _track_indices(args.audio_tracks,
+                                      len(info.audio_tracks), "audio")
+        subtitle_tracks = _track_indices(args.sub_tracks,
+                                         len(info.subtitle_tracks),
+                                         "sous-titres")
+    except ValueError as error:
+        print("erreur : %s" % error, file=sys.stderr)
+        return 2
+    if args.all_audio:
+        audio_tracks = tuple(range(len(info.audio_tracks)))
+    if args.all_subs:
+        subtitle_tracks = tuple(range(len(info.subtitle_tracks)))
+
     audio_mode = "none" if args.no_audio else (
         "copy" if (args.audio_copy or args.copy) else "auto")
     settings = video_engine.VideoSettings(
@@ -431,7 +475,8 @@ def _convert_video(args):
         start=start, end=end, audio_mode=audio_mode,
         audio_bitrate=args.audio_bitrate or video_format.default_audio_bitrate,
         copy=args.copy, gpu=args.gpu,
-        metadata=not args.strip_metadata)
+        metadata=not args.strip_metadata,
+        audio_tracks=audio_tracks, subtitle_tracks=subtitle_tracks)
     if audio_mode == "copy" and abs(settings.speed_factor - 1.0) > 1e-6:
         print("erreur : --audio-copy est incompatible avec --speed",
               file=sys.stderr)
