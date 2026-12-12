@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 2.13.1 — 12 décembre 2026
+
+- correction de la vérification des mises à jour dans l'application
+  compilée : le bundle de CA de `certifi` est maintenant embarqué, ce qui
+  évite l'erreur `CERTIFICATE_VERIFY_FAILED` sous Linux ;
+- `certifi` ajouté aux dépendances de compilation Windows et Linux.
+
 ## 2.13.0 — 12 décembre 2026
 
 Distribution (lot 10) :
