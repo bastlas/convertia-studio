@@ -178,8 +178,11 @@ les sous-titres image (PGS, DVD) ne sont disponibles qu'en MKV. Les langues,
 titres et indicateurs « défaut »/« forcé » sont conservés.
 
 La page montre une vignette à la position choisie, le poids estimé avant /
-après (affiné par un court encodage d'échantillon) et permet d'**extraire
-l'image courante** en PNG.
+après (affiné par un court encodage d'échantillon). Le lecteur d'aperçu
+propose **Lire/Arrêter** et des sauts de ±1 s / ±5 s, en plus de la barre de
+position. L'image courante peut être extraite en **PNG, JPEG ou WebP** via une
+petite fenêtre dédiée. Juste avant la conversion, un récapitulatif permet de
+vérifier la source, la sortie et tous les réglages.
 
 #### Accélération matérielle H.264 / H.265
 
@@ -387,7 +390,9 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - cadence 24, 25, 30, 50 ou 60 i/s, rotation 90° / 180°, vitesse 0,5× → 2× ;
 - audio AAC (MP4/MKV) ou Opus (WebM), copie de la piste source sans réencodage
   quand le conteneur l'accepte, ou suppression ;
-- extraction de l'image courante en PNG ;
+- extraction de l'image courante en PNG, JPEG ou WebP ;
+- détail de la source avec codec, cadence (i/s), durée et débit ;
+- fenêtre de confirmation récapitulant les réglages avant conversion ;
 - conservation des métadonnées et des chapitres (option désactivable) ;
 - **maintien de l'éveil** pendant l'encodage (systemd-inhibit, caffeinate ou
   SetThreadExecutionState selon le système) ;

@@ -18,6 +18,7 @@ from ...paths import same_path
 from ...profiles import ProfileStore
 from ...image import engine, formats
 from .. import theme, widgets
+from ..confirm_dialog import ConfirmDialog
 from ..profile_bar import ProfileBar
 from ..crop_dialog import CropDialog
 from ..worker import (ImageConvertWorker, ImageDescribeWorker,
@@ -683,6 +684,18 @@ class ImagePage(QWidget):
     def set_format(self, key):
         if key == self._format_key:
             return
+        old_format = (formats.get_format(self._format_key)
+                      if self._format_key else None)
+        new_format = formats.get_format(key)
+        current = self.output_edit.text().strip()
+        if current and old_format is not None:
+            was_auto = current == self._last_auto_output
+            base, _extension = os.path.splitext(current)
+            changed = base + new_format.extension
+            if changed != current:
+                self.output_edit.setText(changed)
+                if was_auto:
+                    self._last_auto_output = changed
         self._format_key = key
         card = self._format_cards.get(key)
         if card is not None and not card.isChecked():
@@ -1053,6 +1066,31 @@ class ImagePage(QWidget):
         if extension and extension not in accepted:
             warnings.append("extension %s inattendue : le fichier contiendra du "
                             "%s." % (extension, image_format.label))
+        settings = self._settings()
+        width, height = self._target_size()
+        if self._size_mode() == "original":
+            size_text = self._info.dimensions
+        else:
+            size_text = "%d × %d px" % (width, height)
+        rows = [
+            ("Source", self._info.path),
+            ("Sortie", destination),
+            ("Format", image_format.label),
+            ("Qualité", "%d %%" % settings.quality
+             if image_format.supports_quality else "sans perte"),
+            ("Dimensions", size_text),
+            ("Rotation", self.angle_combo.currentText()),
+            ("Miroir", self.mirror_combo.currentText()),
+            ("Recadrage", "aucun" if not settings.crop else
+             "%d × %d px en (%d, %d)" % (settings.crop[2], settings.crop[3],
+                                         settings.crop[0], settings.crop[1])),
+            ("Métadonnées", "conservées" if settings.keep_metadata
+             else "supprimées"),
+            ("GPS", "supprimé" if settings.strip_gps else "conservé"),
+        ]
+        note = " ; ".join(warnings) if warnings else None
+        if not ConfirmDialog("Conversion image", rows, note, self).exec():
+            return
         self._busy = True
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)

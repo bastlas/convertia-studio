@@ -15,6 +15,7 @@ from ...paths import same_path
 from ...audio import formats
 from ...profiles import ProfileStore
 from .. import theme, widgets
+from ..confirm_dialog import ConfirmDialog
 from ..profile_bar import ProfileBar
 from ..worker import ConvertWorker, DescribeWorker
 
@@ -403,6 +404,18 @@ class AudioPage(QWidget):
     def set_format(self, key):
         if key == self._format_key:
             return
+        old_format = (formats.get_format(self._format_key)
+                      if self._format_key else None)
+        new_format = formats.get_format(key)
+        current = self.output_edit.text().strip()
+        if current and old_format is not None:
+            was_auto = current == self._last_auto_output
+            base, _extension = os.path.splitext(current)
+            changed = base + new_format.extension
+            if changed != current:
+                self.output_edit.setText(changed)
+                if was_auto:
+                    self._last_auto_output = changed
         self._format_key = key
         card = self._format_cards.get(key)
         if card is not None and not card.isChecked():
@@ -526,6 +539,30 @@ class AudioPage(QWidget):
                               % os.path.basename(destination))
 
         options = self._current_options()
+        audio_format = formats.get_format(self._format_key)
+        depth_labels = {"16": "16 bits", "24": "24 bits",
+                        "32f": "32 bits flottant"}
+        rows = [
+            ("Source", self._source.path),
+            ("Sortie", destination),
+            ("Format", audio_format.label),
+        ]
+        if audio_format.supports_bitrate:
+            rows.append(("Débit", options["bitrate"]))
+        if audio_format.supports_depth:
+            rows.append(("Profondeur", depth_labels.get(options["depth"],
+                                                        options["depth"])))
+        rows.append(("Fréquence",
+                     "%s Hz" % options["sample_rate"]
+                     if options["sample_rate"] else "celle de la source"))
+        rows.append(("Canaux", "mono" if options["mono"] else "stéréo/source"))
+        rows.append(("Métadonnées",
+                     "conservées" if options["metadata"] else "supprimées"))
+        note = ("%s existe déjà et sera remplacé."
+                % os.path.basename(destination)
+                if os.path.exists(destination) else None)
+        if not ConfirmDialog("Conversion audio", rows, note, self).exec():
+            return
         self._busy = True
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)

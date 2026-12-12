@@ -84,6 +84,7 @@ class VideoTestCase(unittest.TestCase):
         self.assertAlmostEqual(info.fps, 25.0, delta=0.1)
         self.assertTrue(info.has_audio)
         self.assertIn("H264", info.details[0] + info.details[1])
+        self.assertIn("25 i/s", info.details[1])
         self.assertEqual(info.fps_label, "25 i/s")
         self.assertTrue(info.size > 1000)
 

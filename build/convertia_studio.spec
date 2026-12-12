@@ -53,6 +53,8 @@ hiddenimports = [
     "convertia_studio.gui.gpu_benchmark",
     "convertia_studio.gui.track_dialog",
     "convertia_studio.gui.profile_bar",
+    "convertia_studio.gui.confirm_dialog",
+    "convertia_studio.gui.grab_frame_dialog",
     "convertia_studio.profiles",
     "convertia_studio.space",
     "convertia_studio.diagnostic",

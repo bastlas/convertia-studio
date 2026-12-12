@@ -342,12 +342,15 @@ def describe(path):
             default=bool(disposition.get("default")),
             forced=bool(disposition.get("forced"))))
 
+    fps_label = (("%.2f" % fps).rstrip("0").rstrip(".") + " i/s"
+                 if fps else "i/s inconnues")
     details = [
         "%s · %d × %d px · %s"
         % (formats_label(container.get("format_name"), path), width, height,
            human_size(size)),
-        "%s · %s%s" % (
-            (video.get("codec_name") or "?").upper(), format_duration(duration),
+        "%s · %s · %s%s" % (
+            (video.get("codec_name") or "?").upper(), fps_label,
+            format_duration(duration),
             " · %s" % _bitrate_label(bit_rate) if bit_rate else ""),
     ]
     if audio_tracks:

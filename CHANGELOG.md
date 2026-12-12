@@ -1,5 +1,23 @@
 # Journal des versions
 
+## 2.15.0 — 12 décembre 2026
+
+Finitions de l'interface vidéo et des sorties :
+
+- le nom du fichier de sortie **suit le format choisi** (`.mp4`, `.webm`,
+  `.mkv`…) en conservant le nom personnalisé ; le problème du `.mp4` figé est
+  corrigé pour Audio, Image et Vidéo ;
+- **lecteur d'aperçu vidéo** : bouton Lire/Arrêter, sauts de −5 s, −1 s, +1 s
+  et +5 s, en plus de la barre de position ;
+- les cartes de format n'affichent plus la petite extension répétée sous le
+  nom du format ;
+- **fenêtre récapitulative** des réglages (source, sortie, format, qualité,
+  pistes, métadonnées…) avant chaque conversion ;
+- extraction d'image vidéo via une petite fenêtre de choix **PNG / JPEG /
+  WebP**, avec confirmation d'écrasement ;
+- le détail de la vidéo entrante affiche désormais la **cadence en i/s** ;
+- version 2.15.0.
+
 ## 2.14.0 — 12 décembre 2026
 
 Distribution Linux étendue :

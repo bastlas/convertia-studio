@@ -595,14 +595,6 @@ class FormatCard(QAbstractButton):
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                          self.format.label)
 
-        # extension
-        painter.setPen(QColor(theme.COLORS["text_faint"]))
-        painter.setFont(theme.mono_font(11))
-        painter.drawText(QRectF(rect.left() + 16, rect.top() + 34,
-                                rect.width() - 32, 14),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                         self.format.extension)
-
         # badge famille
         badge_rect = QRectF(rect.left() + 16, rect.bottom() - 31, 0, 18)
         painter.setFont(theme.ui_font(10, QFont.Weight.DemiBold))

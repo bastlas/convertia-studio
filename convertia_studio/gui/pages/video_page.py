@@ -18,7 +18,9 @@ from ...image import engine as image_engine
 from ...video import engine, formats
 from ...profiles import ProfileStore
 from .. import theme, widgets
+from ..confirm_dialog import ConfirmDialog
 from ..gpu_benchmark import BenchmarkDialog
+from ..grab_frame_dialog import GrabFrameDialog
 from ..profile_bar import ProfileBar
 from ..track_dialog import TrackDialog
 from ..worker import (HardwareProbeWorker, VideoBenchmarkWorker,
@@ -139,6 +141,7 @@ class VideoPage(QWidget):
         self._estimate_pending = False
         self._estimate_token = 0
         self._encoders_checked = False
+        self._playing = False
         self._gpu_encoders = ()
         self._gpu_worker = None
         self._gpu_requested = False
@@ -156,6 +159,10 @@ class VideoPage(QWidget):
         self._thumb_timer.setSingleShot(True)
         self._thumb_timer.setInterval(260)
         self._thumb_timer.timeout.connect(self._start_thumbnail)
+
+        self._play_timer = QTimer(self)
+        self._play_timer.setInterval(500)
+        self._play_timer.timeout.connect(self._play_tick)
 
         self._estimate_timer = QTimer(self)
         self._estimate_timer.setSingleShot(True)
@@ -229,6 +236,28 @@ class VideoPage(QWidget):
         self.preview.setMinimumHeight(120)
         self.preview.set_empty("Déposez une vidéo pour voir une image.")
         preview_card.body().addWidget(self.preview, 1)
+
+        transport = QHBoxLayout()
+        transport.setSpacing(6)
+        self.play_button = widgets.small_ghost("Lire", "video")
+        self.play_button.setCheckable(True)
+        self.play_button.setToolTip("Lire ou arrêter l'aperçu")
+        self.play_button.toggled.connect(self._toggle_playback)
+        transport.addWidget(self.play_button)
+        self.back5_button = widgets.small_ghost("−5 s")
+        self.back5_button.clicked.connect(lambda: self._seek_relative(-5))
+        transport.addWidget(self.back5_button)
+        self.back1_button = widgets.small_ghost("−1 s")
+        self.back1_button.clicked.connect(lambda: self._seek_relative(-1))
+        transport.addWidget(self.back1_button)
+        self.forward1_button = widgets.small_ghost("+1 s")
+        self.forward1_button.clicked.connect(lambda: self._seek_relative(1))
+        transport.addWidget(self.forward1_button)
+        self.forward5_button = widgets.small_ghost("+5 s")
+        self.forward5_button.clicked.connect(lambda: self._seek_relative(5))
+        transport.addWidget(self.forward5_button)
+        transport.addStretch(1)
+        preview_card.add_layout(transport)
 
         scrub = QHBoxLayout()
         scrub.setSpacing(8)
@@ -1079,6 +1108,10 @@ class VideoPage(QWidget):
         self.start_spin.setEnabled(has_duration and not locked)
         self.end_spin.setEnabled(has_duration and not locked)
         self.scrub_slider.setEnabled(has_duration and not locked)
+        for control in (self.play_button, self.back5_button,
+                        self.back1_button, self.forward1_button,
+                        self.forward5_button):
+            control.setEnabled(has_duration and not locked)
         self.grab_button.setEnabled(has_source and not locked)
         self.start_here.setEnabled(has_duration and not locked)
         self.end_here.setEnabled(has_duration and not locked)
@@ -1124,6 +1157,16 @@ class VideoPage(QWidget):
     def set_format(self, key):
         if key == self._format_key:
             return
+        new_format = formats.get_format(key)
+        current = self.output_edit.text().strip()
+        if current:
+            was_auto = current == self._last_auto_output
+            base, _extension = os.path.splitext(current)
+            changed = base + new_format.extension
+            if changed != current:
+                self.output_edit.setText(changed)
+                if was_auto:
+                    self._last_auto_output = changed
         self._format_key = key
         card = self._format_cards.get(key)
         if card is not None and not card.isChecked():
@@ -1218,6 +1261,7 @@ class VideoPage(QWidget):
     def load_source(self, path):
         if self._busy:
             return
+        self._stop_playback()
         self._check_encoders()
         self._start_gpu_probe()
         path = os.fspath(path)
@@ -1381,6 +1425,57 @@ class VideoPage(QWidget):
         if self._info:
             self._thumb_timer.start()
 
+    def _seek_relative(self, seconds):
+        if not self._info or not self._info.duration:
+            return
+        position = max(0.0, min(self._info.duration,
+                                self._position() + seconds))
+        value = round(position / self._info.duration * 1000)
+        self.scrub_slider.setValue(max(0, min(1000, value)))
+
+    def _toggle_playback(self, playing):
+        if playing:
+            if (not self._info or not self._info.duration
+                    or self._busy or self._shutting_down):
+                self.play_button.blockSignals(True)
+                self.play_button.setChecked(False)
+                self.play_button.blockSignals(False)
+                return
+            if self._position() >= self._info.duration - 0.05:
+                self.scrub_slider.setValue(0)
+            self._playing = True
+            self.play_button.setText("Arrêter")
+            self._play_timer.start()
+        else:
+            self._playing = False
+            self._play_timer.stop()
+            self.play_button.setText("Lire")
+
+    def _stop_playback(self):
+        if self.play_button.isChecked():
+            self.play_button.setChecked(False)
+        else:
+            self._playing = False
+            self._play_timer.stop()
+
+    def _play_tick(self):
+        if (not self._playing or not self._info
+                or not self._info.duration or self._busy):
+            self._stop_playback()
+            return
+        position = self._position() + 0.5
+        if position >= self._info.duration:
+            self.scrub_slider.setValue(1000)
+            self._stop_playback()
+            return
+        value = round(position / self._info.duration * 1000)
+        self.scrub_slider.blockSignals(True)
+        self.scrub_slider.setValue(max(0, min(1000, value)))
+        self.scrub_slider.blockSignals(False)
+        self._update_scene_labels()
+        self._thumb_timer.stop()
+        self._start_thumbnail()
+
     def _start_thumbnail(self):
         if not self._info or self._busy or self._shutting_down:
             return
@@ -1457,10 +1552,10 @@ class VideoPage(QWidget):
                                               engine.timecode(
                                                   self._position()).replace(
                                                       ":", "-")))
-        path, _selected = QFileDialog.getSaveFileName(
-            self, "Enregistrer l'image", suggested, "PNG (*.png)")
-        if not path:
+        dialog = GrabFrameDialog(suggested, self)
+        if not dialog.exec():
             return
+        path = dialog.destination()
         try:
             engine.grab_frame(self._info.path, self._position(), path)
         except engine.VideoError as error:
@@ -1543,6 +1638,7 @@ class VideoPage(QWidget):
             self._set_note("Le fichier de sortie ne peut pas être la source.",
                            theme.COLORS["red"])
             return
+        self._stop_playback()
         video_format = formats.get_format(self._format_key)
         warnings = list(engine.subtitle_plan(
             self._info, self._format_key, self._settings())[2])
@@ -1553,6 +1649,29 @@ class VideoPage(QWidget):
         if extension and extension != video_format.extension:
             warnings.append("extension %s inattendue : le fichier contiendra "
                             "du %s." % (extension, video_format.label))
+        settings = self._settings()
+        width, height = engine.target_size(self._info, settings)
+        rows = [
+            ("Source", self._info.path),
+            ("Sortie", destination),
+            ("Format", video_format.label),
+            ("Mode", "copie de flux" if settings.copy else "réencodage"),
+            ("Qualité", self.crf_value.text()
+             if not settings.copy else "copie"),
+            ("Vitesse", self.speed_combo.currentText()),
+            ("Dimensions", "%d × %d px" % (width, height)),
+            ("Images/s", self.fps_combo.currentText()),
+            ("Rotation", self.angle_combo.currentText()),
+            ("Vitesse lecture", self.speed_factor_combo.currentText()),
+            ("Audio", self.audio_combo.currentText()),
+            ("Pistes", self.track_summary.text() or "aucune"),
+            ("Accélération", self.gpu_combo.currentText()),
+            ("Métadonnées", "conservées" if settings.metadata
+             else "supprimées"),
+        ]
+        note = " ; ".join(warnings) if warnings else None
+        if not ConfirmDialog("Conversion vidéo", rows, note, self).exec():
+            return
         self._busy = True
         self._thumb_timer.stop()
         self._estimate_timer.stop()
@@ -1661,6 +1780,7 @@ class VideoPage(QWidget):
         if (self._benchmark_worker is not None
                 and self._benchmark_worker.isRunning()):
             self._benchmark_worker.cancel()
+        self._stop_playback()
         self._thumb_timer.stop()
         self._estimate_timer.stop()
         self._benchmarking = False
