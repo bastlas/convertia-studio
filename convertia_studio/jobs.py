@@ -22,6 +22,7 @@ from .audio import formats
 from .cancellation import Cancelled, is_cancelled
 from .audio.project import Aup4Error, Project, format_duration
 from .paths import same_path
+from .space import SpaceError, ensure_space
 from .wakelock import keep_awake
 
 #: Extensions de fichiers audio « classiques » acceptées en entrée
@@ -162,6 +163,30 @@ def _describe_audio(path):
         warnings=warnings)
 
 
+def _estimated_audio_size(info, fmt, options):
+    """Estimation minimale du fichier audio produit (octets)."""
+    duration = info.duration or 0.0
+    if duration <= 0:
+        return 0
+    channels = 1 if options.get("mono") else (info.channels or 2)
+    rate = options.get("sample_rate") or info.sample_rate or 44100
+    if fmt.supports_bitrate:
+        value = str(options.get("bitrate") or fmt.default_bitrate or "192k")
+        value = value.lower().replace("kb/s", "").replace("k", "")
+        try:
+            bitrate = float(value)
+        except ValueError:
+            bitrate = 192.0
+        return int(duration * bitrate * 1000 / 8 * 1.1)
+    if fmt.family == "pcm":
+        depth = {"16": 2, "24": 3, "32f": 4}.get(
+            str(options.get("depth") or "24"), 3)
+        return int(duration * rate * channels * depth * 1.05)
+    if fmt.family == "lossless":
+        return int(duration * rate * channels * 3 * 0.65)
+    return 0
+
+
 def default_output_path(source, format_key, directory=None):
     """Nom de sortie proposé, sans jamais proposer la source elle-même."""
     fmt = formats.get_format(format_key)
@@ -197,6 +222,11 @@ def convert(source, dest, format_key, options=None, progress=None, cancel=None):
         raise Cancelled()
     if progress:
         progress(0.0, "préparation…")
+    try:
+        ensure_space(directory or ".", _estimated_audio_size(
+            info, fmt, options), "le fichier audio")
+    except SpaceError as error:
+        raise ConvertError(str(error)) from error
 
     handle, temporary = tempfile.mkstemp(
         dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)

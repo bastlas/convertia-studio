@@ -21,6 +21,7 @@ from PIL import Image, ImageOps, PngImagePlugin, UnidentifiedImageError
 
 from ..cancellation import Cancelled, is_cancelled
 from ..paths import same_path
+from ..space import SpaceError, ensure_space
 from ..wakelock import keep_awake
 from . import formats
 
@@ -942,6 +943,10 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None,
     if is_cancelled(cancel):
         raise Cancelled()
     _report(progress, 0.92, "écriture du fichier…")
+    try:
+        ensure_space(directory or ".", len(data), "l'image")
+    except SpaceError as error:
+        raise ImageError(str(error)) from error
 
     temporary = None
     try:

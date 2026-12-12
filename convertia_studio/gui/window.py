@@ -9,10 +9,11 @@ from PySide6.QtCore import (QEasingCurve, QPropertyAnimation, QRectF,
 from PySide6.QtGui import QBrush, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame,
                                QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-                               QMainWindow, QStackedWidget, QVBoxLayout,
-                               QWidget)
+                               QMainWindow, QMessageBox, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 from .. import APP_NAME, APP_TAGLINE, __version__, ffmpeg_tools
+from ..diagnostic import write_report
 from ..image import engine as image_engine
 from ..video import engine as video_engine
 from . import theme, widgets
@@ -234,6 +235,16 @@ class MainWindow(QMainWindow):
         self.shutdown()
         super().closeEvent(event)
 
+    def _show_diagnostic(self):
+        try:
+            path = write_report()
+        except OSError as error:
+            QMessageBox.warning(self, "Diagnostic impossible", str(error))
+            return
+        QMessageBox.information(
+            self, "Diagnostic",
+            "Rapport de diagnostic enregistré :\n%s" % path)
+
     def _build_footer(self):
         footer = QFrame()
         footer.setFixedHeight(30)
@@ -243,6 +254,11 @@ class MainWindow(QMainWindow):
         self.footer_status = QLabel("Prêt")
         self.footer_status.setObjectName("Faint")
         layout.addWidget(self.footer_status, 1)
+        self.diagnostic_button = widgets.small_ghost("Diagnostic")
+        self.diagnostic_button.setToolTip(
+            "Enregistrer un rapport de diagnostic pour le support")
+        self.diagnostic_button.clicked.connect(self._show_diagnostic)
+        layout.addWidget(self.diagnostic_button)
         hint = QLabel("Glissez un fichier ou un dossier dans la fenêtre")
         hint.setObjectName("Faint")
         layout.addWidget(hint)

@@ -134,6 +134,8 @@ def build_parser():
     parser.add_argument("--benchmark", action="store_true",
                         help="compare le processeur et les encodeurs "
                              "matériels sur un court extrait")
+    parser.add_argument("--diagnostic", action="store_true",
+                        help="affiche un rapport de diagnostic et s'arrête")
     parser.add_argument("--strip-metadata", action="store_true",
                         help="ne recopie ni tags, ni EXIF, ni chapitres")
     parser.add_argument("--strip-gps", action="store_true",
@@ -183,6 +185,11 @@ def main(argv=None):
         return 0
     if args.list_gpu:
         _print_gpu()
+        return 0
+    if args.diagnostic:
+        from . import diagnostic
+
+        print(diagnostic.report())
         return 0
     if not args.source:
         parser.print_help()

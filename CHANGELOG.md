@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 2.11.0 — 12 décembre 2026
+
+Fiabilité et diagnostic (lot 8) :
+
+- **contrôle de l'espace disque** avant l'écriture audio, image et vidéo :
+  une marge de sécurité est réservée et un message explicite invite à libérer
+  de la place au lieu de lancer un encodage qui échouera ;
+- **rapport de diagnostic** depuis le pied de fenêtre ou `--diagnostic` :
+  version, système, chemins et version de ffmpeg, espace libre, encodeurs
+  matériels détectés ;
+- **ffmpeg épinglé** dans la CI : builds BtbN datés, URL et empreinte SHA-256
+  fixes pour Linux et Windows, au lieu de l'archive `latest` mouvante ;
+- tests du contrôle d'espace et du diagnostic, 147 tests, version 2.11.0.
+
 ## 2.10.0 — 12 décembre 2026
 
 Profils et confort (lot 7) :

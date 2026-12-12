@@ -342,6 +342,18 @@ class TestJobs(unittest.TestCase):
         self.assertGreater(result["size"], 1000)
         self.assertEqual(result["format"].key, "mp3")
 
+    def test_disque_plein_refuse(self):
+        source = os.path.join(self._tmp.name, "source.wav")
+        formats.write_wav(source, np.stack([tone(), tone()], axis=1), RATE,
+                          "16")
+        destination = os.path.join(self._tmp.name, "plein.mp3")
+        with mock.patch("shutil.disk_usage",
+                        return_value=mock.Mock(free=1024 * 1024)):
+            with self.assertRaises(jobs.ConvertError):
+                jobs.convert(source, destination, "mp3",
+                             {"bitrate": "128k"})
+        self.assertFalse(os.path.exists(destination))
+
     def test_conversion_annulee(self):
         samples = tone(duration=0.2, amplitude=0.5)
         source = os.path.join(self._tmp.name, "source.wav")

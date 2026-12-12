@@ -309,7 +309,7 @@ compatibles).
 Options communes : `-o/--output`, `-f/--format`, `--info`, `--list-formats`,
 `--list-image-formats`, `--list-video-formats`, `-q/--quiet`, `--force`,
 `--strip-metadata` (aucun tag/EXIF/chapitre), `--strip-gps` (images),
-`--version`.
+`--diagnostic`, `--version`.
 
 Depuis l'exécutable Windows (compilé sans console), la ligne de commande reste
 accessible en préfixant par `--cli` :
@@ -353,7 +353,8 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - cache d'images décodées (aperçu, estimation et conversion réutilisent le même
   décodage ; cache LRU borné, verrou par fichier) ;
 - limites mémoire : source jusqu'à 200 Mpx, image produite jusqu'à 120 Mpx
-  (une erreur explicite est affichée au-delà).
+  (une erreur explicite est affichée au-delà) ;
+- contrôle de l'espace disque avant l'écriture (marge de sécurité incluse).
 
 ## Traitement des vidéos
 
@@ -371,6 +372,7 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
 - conservation des métadonnées et des chapitres (option désactivable) ;
 - **maintien de l'éveil** pendant l'encodage (systemd-inhibit, caffeinate ou
   SetThreadExecutionState selon le système) ;
+- contrôle de l'espace disque avant l'écriture ;
 - estimation du poids final comparée à la source, affinée par un court
   encodage d'échantillon (l'estimation heuristique s'affiche immédiatement) ;
 - **annulation** à tout moment (bouton ou fermeture de la fenêtre) : le
@@ -432,6 +434,17 @@ Chaque section suit le même schéma ; `image/` et `video/` servent d'exemples.
    `MainWindow` ;
 3. placer la logique métier dans un module dédié (`convertia_studio/<section>/`)
    et l'exposer via une page, comme `image/engine.py` et `video/engine.py`.
+
+## Diagnostic
+
+Le bouton **« Diagnostic »** du pied de fenêtre enregistre un rapport texte
+dans le dossier de configuration (`diagnostics/`) : version, système, chemins
+et version de ffmpeg, espace disque et encodeurs matériels détectés. La même
+information est disponible avec :
+
+```bash
+python3 -m convertia_studio --diagnostic
+```
 
 ## Publier une version
 

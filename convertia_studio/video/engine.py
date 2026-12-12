@@ -13,6 +13,7 @@ from .. import ffmpeg_tools
 from ..cancellation import Cancelled, is_cancelled
 from ..image.engine import human_size
 from ..paths import same_path
+from ..space import SpaceError, ensure_space
 from ..wakelock import keep_awake
 from . import formats, hardware as hardware_mod
 
@@ -1061,6 +1062,14 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
         raise VideoError("résolution de sortie trop grande : %d × %d px "
                          "(limite %d × %d)." % (
                              width, height, 7680, 4320))
+    expected = estimate_size(info, format_key, settings)
+    if not info.duration:
+        expected = max(expected, info.size)
+    factor = 1.8 if hardware is not None else 1.25
+    try:
+        ensure_space(directory or ".", int(expected * factor), "la vidéo")
+    except SpaceError as error:
+        raise VideoError(str(error)) from error
 
     handle, temporary = tempfile.mkstemp(
         dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)
