@@ -56,6 +56,7 @@ hiddenimports = [
     "convertia_studio.profiles",
     "convertia_studio.space",
     "convertia_studio.diagnostic",
+    "convertia_studio.update",
     "convertia_studio.batch",
     "convertia_studio.gui.batch_dialog",
     "pillow_heif",

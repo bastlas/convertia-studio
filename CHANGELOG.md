@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 2.13.0 — 12 décembre 2026
+
+Distribution (lot 10) :
+
+- **installateur Windows Inno Setup** avec raccourcis menu/Bureau et
+  désinstalleur (non signé pour l'instant, avertissement SmartScreen) ;
+- **paquet Debian/Ubuntu** `.deb` installé dans `/opt/convertia-studio`, avec
+  entrée de menu, icône et associations de fichiers ;
+- vérification manuelle des mises à jour depuis le pied de fenêtre ou
+  `--check-update`, avec ouverture de la page GitHub si une version plus
+  récente existe ;
+- workflows CI : compilation de l'installateur Windows et du paquet `.deb`,
+  publication des deux nouveaux fichiers dans la Release ;
+- tests de la comparaison de versions et de l'API de mise à jour, 154 tests,
+  version 2.13.0.
+
 ## 2.12.0 — 12 décembre 2026
 
 Finitions et robustesse (lot 9) :

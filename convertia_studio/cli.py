@@ -136,6 +136,8 @@ def build_parser():
                              "matériels sur un court extrait")
     parser.add_argument("--diagnostic", action="store_true",
                         help="affiche un rapport de diagnostic et s'arrête")
+    parser.add_argument("--check-update", action="store_true",
+                        help="vérifie la dernière version publiée sur GitHub")
     parser.add_argument("--strip-metadata", action="store_true",
                         help="ne recopie ni tags, ni EXIF, ni chapitres")
     parser.add_argument("--strip-gps", action="store_true",
@@ -190,6 +192,21 @@ def main(argv=None):
         from . import diagnostic
 
         print(diagnostic.report())
+        return 0
+    if args.check_update:
+        from . import update
+
+        try:
+            available, release = update.check()
+        except update.UpdateError as error:
+            print("erreur : %s" % error, file=sys.stderr)
+            return 1
+        if available:
+            print("Nouvelle version disponible : %s (actuelle : %s)"
+                  % (release.tag, __version__))
+        else:
+            print("Vous utilisez la dernière version (%s)." % __version__)
+        print(release.url)
         return 0
     if not args.source:
         parser.print_help()

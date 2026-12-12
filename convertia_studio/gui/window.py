@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import (QEasingCurve, QPropertyAnimation, QRectF,
-                            QSettings, Qt, Signal)
-from PySide6.QtGui import QBrush, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+                            QSettings, Qt, QUrl, Signal)
+from PySide6.QtGui import (QBrush, QDesktopServices, QFont, QIcon,
+                           QKeySequence, QPainter, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame,
                                QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QStackedWidget,
@@ -15,12 +16,14 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame,
 from .. import APP_NAME, APP_TAGLINE, __version__, ffmpeg_tools
 from ..diagnostic import write_report
 from ..image import engine as image_engine
+from ..update import RELEASES_URL
 from ..video import engine as video_engine
 from . import theme, widgets
 from .batch_dialog import BatchDialog
 from .pages.audio_page import AudioPage
 from .pages.image_page import ImagePage
 from .pages.video_page import VideoPage
+from .worker import UpdateWorker
 
 
 class BrandMark(QWidget):
@@ -209,6 +212,7 @@ class MainWindow(QMainWindow):
 
         self._shutting_down = False
         self._batch_dialog = None
+        self._update_worker = None
         self.setAcceptDrops(True)
         QShortcut(QKeySequence.StandardKey.Open, self, activated=self.open_file)
         QShortcut(QKeySequence("Ctrl+Return"), self,
@@ -222,6 +226,8 @@ class MainWindow(QMainWindow):
         if self._shutting_down:
             return
         self._shutting_down = True
+        if self._update_worker is not None and self._update_worker.isRunning():
+            self._update_worker.wait()
         if self._batch_dialog is not None:
             self._batch_dialog.shutdown()
         for page in (self.audio_page, self.image_page, self.video_page):
@@ -234,6 +240,45 @@ class MainWindow(QMainWindow):
         self._settings.sync()
         self.shutdown()
         super().closeEvent(event)
+
+    def _check_updates(self):
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        self.update_button.setEnabled(False)
+        self.footer_status.setText("Vérification des mises à jour…")
+        worker = UpdateWorker(self)
+        worker.done.connect(self._updates_ready)
+        worker.failed.connect(self._updates_failed)
+        worker.finished.connect(
+            lambda worker=worker: self._updates_finished(worker))
+        self._update_worker = worker
+        worker.start()
+
+    def _updates_ready(self, result):
+        available, release = result
+        self.footer_status.setText("Prêt")
+        if not available:
+            QMessageBox.information(
+                self, "Mises à jour",
+                "Vous utilisez la dernière version (%s)." % __version__)
+            return
+        answer = QMessageBox.question(
+            self, "Mise à jour disponible",
+            "La version %s est disponible (actuelle : %s).\n\n"
+            "Ouvrir la page de téléchargement ?" % (release.tag, __version__),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            QDesktopServices.openUrl(QUrl(release.url or RELEASES_URL))
+
+    def _updates_failed(self, message):
+        self.footer_status.setText("Prêt")
+        QMessageBox.warning(self, "Mises à jour",
+                            "Vérification impossible : %s" % message)
+
+    def _updates_finished(self, worker):
+        if worker is self._update_worker:
+            self._update_worker = None
+        self.update_button.setEnabled(True)
 
     def _show_diagnostic(self):
         try:
@@ -254,6 +299,11 @@ class MainWindow(QMainWindow):
         self.footer_status = QLabel("Prêt")
         self.footer_status.setObjectName("Faint")
         layout.addWidget(self.footer_status, 1)
+        self.update_button = widgets.small_ghost("Mises à jour")
+        self.update_button.setToolTip(
+            "Vérifier la dernière version publiée sur GitHub")
+        self.update_button.clicked.connect(self._check_updates)
+        layout.addWidget(self.update_button)
         self.diagnostic_button = widgets.small_ghost("Diagnostic")
         self.diagnostic_button.setToolTip(
             "Enregistrer un rapport de diagnostic pour le support")

@@ -206,6 +206,18 @@ installé. Ces encodeurs privilégient la vitesse : à qualité perçue comparab
 leurs fichiers peuvent être plus gros que ceux de x264/x265. Le H.265 10 bits
 et l'AV1 matériel ne sont pas encore pris en charge.
 
+## Installation
+
+- **Windows** : `ConvertiaStudio-<version>-setup.exe` (installateur) ou
+  `ConvertiaStudio-win64.zip` (portable). L'installateur n'étant pas signé,
+  SmartScreen peut demander une confirmation.
+- **Debian / Ubuntu** :
+  `sudo apt install ./convertia-studio_<version>_amd64.deb`.
+- **Linux portable** : `ConvertiaStudio-linux.tar.gz`.
+
+La présence d'une nouvelle version peut être vérifiée depuis le pied de
+fenêtre (**« Mises à jour »**) ou avec `--check-update`.
+
 ## Profils de conversion
 
 Chaque page dispose d'une barre **« Profil »** : elle permet d'enregistrer les
@@ -312,7 +324,7 @@ compatibles).
 Options communes : `-o/--output`, `-f/--format`, `--info`, `--list-formats`,
 `--list-image-formats`, `--list-video-formats`, `-q/--quiet`, `--force`,
 `--strip-metadata` (aucun tag/EXIF/chapitre), `--strip-gps` (images),
-`--diagnostic`, `--version`.
+`--diagnostic`, `--check-update`, `--version`.
 
 Depuis l'exécutable Windows (compilé sans console), la ligne de commande reste
 accessible en préfixant par `--cli` :
@@ -448,6 +460,7 @@ d'erreur inattendue, un rapport de crash avec la trace complète est aussi
 
 ```bash
 python3 -m convertia_studio --diagnostic
+python3 -m convertia_studio --check-update
 ```
 
 ## Publier une version

@@ -343,6 +343,22 @@ class VideoEstimateWorker(QThread):
             self.done.emit(self._token, size)
 
 
+class UpdateWorker(QThread):
+    """Vérifie la dernière Release GitHub hors du fil graphique."""
+
+    done = Signal(object)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            from .. import update
+
+            available, release = update.check()
+            self.done.emit((available, release))
+        except Exception as error:  # noqa: BLE001 - message utilisateur
+            self.failed.emit(str(error))
+
+
 class BatchWorker(QThread):
     """Traite une liste de conversions, avec parallélisme configurable."""
 

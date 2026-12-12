@@ -129,10 +129,28 @@ jobs:
           if (Test-Path ConvertiaStudio-win64.zip) { Remove-Item ConvertiaStudio-win64.zip }
           Compress-Archive -Path dist/ConvertiaStudio -DestinationPath ConvertiaStudio-win64.zip -CompressionLevel Optimal
 
+      - name: Installateur Windows (Inno Setup)
+        shell: pwsh
+        run: |
+          $version = (python -c "from convertia_studio import __version__; print(__version__)").Trim()
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          & $iscc "/DMyAppVersion=$version" "build/windows/convertia-studio.iss"
+          if ($LASTEXITCODE -ne 0) { throw "compilation de l'installateur impossible" }
+          Get-ChildItem installer
+
       - uses: actions/upload-artifact@v4
         with:
           name: ConvertiaStudio-win64
           path: ConvertiaStudio-win64.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ConvertiaStudio-windows-setup
+          path: installer/*.exe
           if-no-files-found: error
 
   linux:
@@ -213,10 +231,22 @@ jobs:
           cp README.md dist/ConvertiaStudio/LISEZ-MOI.md
           cp -r docs dist/ConvertiaStudio/docs
           tar czf ConvertiaStudio-linux.tar.gz -C dist ConvertiaStudio
+
+      - name: Paquet Debian
+        run: |
+          version="$(python3 -c 'from convertia_studio import __version__; print(__version__)')"
+          ./build/linux/package_deb.sh "$version" dist/ConvertiaStudio package
+          dpkg-deb -I "package/convertia-studio_${version}_amd64.deb"
+          mkdir -p /tmp/deb-extract
+          dpkg-deb -x "package/convertia-studio_${version}_amd64.deb" /tmp/deb-extract
+          CONVERTIA_NO_INSTALL=1 /tmp/deb-extract/opt/convertia-studio/ConvertiaStudio.sh --check
+
       - uses: actions/upload-artifact@v4
         with:
           name: ConvertiaStudio-linux
-          path: ConvertiaStudio-linux.tar.gz
+          path: |
+            ConvertiaStudio-linux.tar.gz
+            package/*.deb
           if-no-files-found: error
 
   release:
@@ -259,14 +289,20 @@ jobs:
           body: |
             ## Convertia Studio ${{ github.ref_name }} — Windows et Linux
 
-            **Windows (le plus simple)**
-            1. télécharger `ConvertiaStudio-win64.zip` ;
-            2. décompresser l'archive où tu veux ;
-            3. double-cliquer sur `ConvertiaStudio.exe`.
+            **Windows**
+            - `ConvertiaStudio-<version>-setup.exe` : installateur avec
+              raccourcis (recommandé) ;
+            - `ConvertiaStudio-win64.zip` : version portable à décompresser.
 
-            Aucune installation : Python, Qt, ffmpeg et ffprobe sont inclus.
-            Windows peut afficher un avertissement SmartScreen (éditeur non
-            signé) : *Informations complémentaires* → *Exécuter quand même*.
+            L'installateur n'est pas signé : Windows peut afficher un
+            avertissement SmartScreen, choisir *Informations complémentaires*
+            → *Exécuter quand même*.
+
+            **Debian / Ubuntu**
+
+            ```bash
+            sudo apt install ./convertia-studio_<version>_amd64.deb
+            ```
 
             **Ligne de commande (Windows)**
 
