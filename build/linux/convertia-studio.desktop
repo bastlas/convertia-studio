@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Convertia Studio
+Comment=Convertisseur audio, images et vidéos
+Exec=convertia-studio %F
+Icon=convertia-studio
+Terminal=false
+Categories=AudioVideo;Utility;
+MimeType=video/mp4;video/x-matroska;video/webm;audio/mpeg;audio/flac;image/jpeg;image/png;image/webp;
+StartupWMClass=ConvertiaStudio

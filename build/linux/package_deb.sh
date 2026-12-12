@@ -8,7 +8,10 @@ VERSION="${1:?version requise}"
 DIST="${2:?dossier dist requis}"
 OUTPUT="${3:?dossier de sortie requis}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ICON="$ROOT/build/convertia_studio.png"
+ICON="$DIST/convertia-studio.png"
+[ -f "$ICON" ] || ICON="$ROOT/build/convertia_studio.png"
+DESKTOP="$DIST/convertia-studio.desktop"
+[ -f "$DESKTOP" ] || DESKTOP="$ROOT/build/linux/convertia-studio.desktop"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -30,19 +33,7 @@ chmod +x "$STAGE/opt/convertia-studio/ConvertiaStudio.sh" \
 ln -s /opt/convertia-studio/ConvertiaStudio.sh \
     "$STAGE/usr/bin/convertia-studio"
 cp "$ICON" "$STAGE/usr/share/icons/hicolor/256x256/apps/convertia-studio.png"
-
-cat > "$STAGE/usr/share/applications/convertia-studio.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Convertia Studio
-Comment=Convertisseur audio, images et vidéos
-Exec=/opt/convertia-studio/ConvertiaStudio.sh %F
-Icon=convertia-studio
-Terminal=false
-Categories=AudioVideo;Utility;
-MimeType=video/mp4;video/x-matroska;video/webm;audio/mpeg;audio/flac;image/jpeg;image/png;image/webp;
-StartupWMClass=ConvertiaStudio
-EOF
+cp "$DESKTOP" "$STAGE/usr/share/applications/convertia-studio.desktop"
 
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: convertia-studio

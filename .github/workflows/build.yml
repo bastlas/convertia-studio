@@ -230,6 +230,8 @@ jobs:
         run: |
           cp README.md dist/ConvertiaStudio/LISEZ-MOI.md
           cp -r docs dist/ConvertiaStudio/docs
+          cp build/linux/convertia-studio.desktop dist/ConvertiaStudio/
+          cp build/convertia_studio.png dist/ConvertiaStudio/convertia-studio.png
           tar czf ConvertiaStudio-linux.tar.gz -C dist ConvertiaStudio
 
       - name: Paquet Debian
@@ -241,6 +243,23 @@ jobs:
           dpkg-deb -x "package/convertia-studio_${version}_amd64.deb" /tmp/deb-extract
           CONVERTIA_NO_INSTALL=1 /tmp/deb-extract/opt/convertia-studio/ConvertiaStudio.sh --check
 
+      - name: AppImage
+        run: |
+          version="$(python3 -c 'from convertia_studio import __version__; print(__version__)')"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
+            -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          echo "e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool.AppImage" | sha256sum -c -
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
+            -o appimage-runtime \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  appimage-runtime" | sha256sum -c -
+          chmod +x appimagetool.AppImage
+          APPIMAGETOOL="$PWD/appimagetool.AppImage" APPIMAGE_RUNTIME="$PWD/appimage-runtime" \
+            ./build/linux/package_appimage.sh "$version" dist/ConvertiaStudio package
+          ./package/ConvertiaStudio-${version}-x86_64.AppImage \
+            --appimage-extract-and-run --cli --version
+
       - uses: actions/upload-artifact@v4
         with:
           name: ConvertiaStudio-linux
@@ -251,6 +270,12 @@ jobs:
         with:
           name: ConvertiaStudio-deb
           path: package/*.deb
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ConvertiaStudio-appimage
+          path: package/*.AppImage
           if-no-files-found: error
 
   release:
@@ -280,6 +305,15 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Générer le PKGBUILD Arch
+        working-directory: release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha="$(sha256sum ConvertiaStudio-linux.tar.gz | cut -d' ' -f1)"
+          sed -e "s/@VERSION@/${version}/g" -e "s/@SHA256@/${sha}/g" \
+            ../build/arch/PKGBUILD.in > PKGBUILD
+          grep -E "^(pkgver|sha256sums)=" PKGBUILD
+
       - name: Empreintes SHA-256
         working-directory: release
         run: |
@@ -306,6 +340,21 @@ jobs:
 
             ```bash
             sudo apt install ./convertia-studio_<version>_amd64.deb
+            ```
+
+            **AppImage (toutes distributions Linux)**
+
+            ```bash
+            chmod +x ConvertiaStudio-<version>-x86_64.AppImage
+            ./ConvertiaStudio-<version>-x86_64.AppImage
+            ```
+
+            **Arch Linux / CachyOS**
+
+            Télécharger `PKGBUILD`, puis dans son dossier :
+
+            ```bash
+            makepkg -si
             ```
 
             **Ligne de commande (Windows)**

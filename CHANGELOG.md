@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 2.14.0 — 12 décembre 2026
+
+Distribution Linux étendue :
+
+- **AppImage** portable pour toutes les distributions Linux, construite avec
+  appimagetool et un runtime type2 épinglés par empreinte SHA-256 ;
+- **PKGBUILD Arch Linux / CachyOS** généré à chaque Release avec la version et
+  l'empreinte de l'archive Linux ; installation par `makepkg -si` ;
+- icône et fichier `.desktop` inclus dans l'archive portable, réutilisés par
+  le paquet Debian, l'AppImage et le PKGBUILD ;
+- l'installateur Windows reste non signé ; la signature sera ajoutée lorsqu'un
+  certificat sera disponible ;
+- Flatpak reste une étape ultérieure (runtime/SDK lourds à intégrer à la CI).
+
 ## 2.13.1 — 12 décembre 2026
 
 - correction de la vérification des mises à jour dans l'application

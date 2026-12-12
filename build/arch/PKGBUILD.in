@@ -1,0 +1,29 @@
+# PKGBUILD généré pour Convertia Studio.
+# Utilisation : télécharger ce fichier puis `makepkg -si`.
+pkgname=convertia-studio
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Convertisseur audio, images et vidéos"
+arch=('x86_64')
+url="https://github.com/bastlas/convertia-studio"
+license=('MIT')
+depends=('glibc' 'libx11' 'libxcb' 'xcb-util-cursor' 'xcb-util-wm'
+         'xcb-util-image' 'xcb-util-keysyms' 'xcb-util-renderutil'
+         'libxkbcommon' 'libxkbcommon-x11' 'mesa' 'fontconfig' 'dbus')
+options=('!strip')
+source=("https://github.com/bastlas/convertia-studio/releases/download/v${pkgver}/ConvertiaStudio-linux.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+    install -d "$pkgdir/opt/convertia-studio" \
+        "$pkgdir/usr/bin" \
+        "$pkgdir/usr/share/applications" \
+        "$pkgdir/usr/share/icons/hicolor/256x256/apps"
+    cp -a "$srcdir/ConvertiaStudio/." "$pkgdir/opt/convertia-studio/"
+    ln -s /opt/convertia-studio/ConvertiaStudio.sh \
+        "$pkgdir/usr/bin/convertia-studio"
+    install -Dm644 "$srcdir/ConvertiaStudio/convertia-studio.desktop" \
+        "$pkgdir/usr/share/applications/convertia-studio.desktop"
+    install -Dm644 "$srcdir/ConvertiaStudio/convertia-studio.png" \
+        "$pkgdir/usr/share/icons/hicolor/256x256/apps/convertia-studio.png"
+}

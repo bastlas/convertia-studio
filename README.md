@@ -213,6 +213,10 @@ et l'AV1 matériel ne sont pas encore pris en charge.
   SmartScreen peut demander une confirmation.
 - **Debian / Ubuntu** :
   `sudo apt install ./convertia-studio_<version>_amd64.deb`.
+- **AppImage** : `chmod +x ConvertiaStudio-<version>-x86_64.AppImage` puis
+  lancer le fichier ; fonctionne sur la plupart des distributions Linux.
+- **Arch Linux / CachyOS** : télécharger le `PKGBUILD` de la Release puis
+  `makepkg -si`.
 - **Linux portable** : `ConvertiaStudio-linux.tar.gz`.
 
 La présence d'une nouvelle version peut être vérifiée depuis le pied de
