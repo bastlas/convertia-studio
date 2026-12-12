@@ -206,6 +206,20 @@ installé. Ces encodeurs privilégient la vitesse : à qualité perçue comparab
 leurs fichiers peuvent être plus gros que ceux de x264/x265. Le H.265 10 bits
 et l'AV1 matériel ne sont pas encore pris en charge.
 
+## Profils de conversion
+
+Chaque page dispose d'une barre **« Profil »** : elle permet d'enregistrer les
+réglages courants sous un nom, de les réappliquer plus tard, de les remplacer
+ou de les supprimer. Les profils sont stockés dans
+`~/.config/convertia-studio/profiles.json` (ou le dossier de configuration de
+la plateforme) et concernent le format, la qualité, le débit et les options
+durables. La découpe, le recadrage et les pistes restent propres à chaque
+source.
+
+La taille et la position de la fenêtre ainsi que la dernière page ouverte sont
+également mémorisées. Les pages Audio, Image et Vidéo, comme le traitement par
+lot, proposent un bouton **« Ouvrir »** pour afficher le dossier de sortie.
+
 ## Traiter un dossier
 
 Le bouton **« Traiter un dossier… »** de la barre latérale (ou le

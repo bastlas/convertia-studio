@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, Signal
+from PySide6.QtCore import (QEasingCurve, QPropertyAnimation, QRectF,
+                            QSettings, Qt, Signal)
 from PySide6.QtGui import QBrush, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame,
                                QGraphicsOpacityEffect, QHBoxLayout, QLabel,
@@ -159,6 +160,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1120, 760)
         self.resize(1264, 844)
         self.setWindowIcon(window_icon())
+        self._settings = QSettings()
 
         background = widgets.AuroraBackground()
         self.setCentralWidget(background)
@@ -193,6 +195,17 @@ class MainWindow(QMainWindow):
         self.image_page.statusMessage.connect(self.footer_status.setText)
         self.video_page.statusMessage.connect(self.footer_status.setText)
 
+        geometry = self._settings.value("window/geometry")
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+        page = self._settings.value("window/page", 0)
+        try:
+            page = int(page)
+        except (TypeError, ValueError):
+            page = 0
+        if 0 <= page < self.pages.count():
+            self.sidebar.select(page)
+
         self._shutting_down = False
         self._batch_dialog = None
         self.setAcceptDrops(True)
@@ -215,6 +228,9 @@ class MainWindow(QMainWindow):
         image_engine.clear_cache()
 
     def closeEvent(self, event):
+        self._settings.setValue("window/geometry", self.saveGeometry())
+        self._settings.setValue("window/page", self.pages.currentIndex())
+        self._settings.sync()
         self.shutdown()
         super().closeEvent(event)
 

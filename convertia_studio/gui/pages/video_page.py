@@ -15,8 +15,10 @@ from ... import batch
 from ...paths import same_path
 from ...image import engine as image_engine
 from ...video import engine, formats
+from ...profiles import ProfileStore
 from .. import theme, widgets
 from ..gpu_benchmark import BenchmarkDialog
+from ..profile_bar import ProfileBar
 from ..track_dialog import TrackDialog
 from ..worker import (HardwareProbeWorker, VideoBenchmarkWorker,
                       VideoConvertWorker, VideoDescribeWorker,
@@ -143,6 +145,7 @@ class VideoPage(QWidget):
         self._benchmarking = False
         self._audio_tracks = None
         self._subtitle_tracks = ()
+        self._active_profile = None
 
         self.setAcceptDrops(True)
         self._build()
@@ -315,6 +318,9 @@ class VideoPage(QWidget):
 
         settings = widgets.Card(padding=12, spacing=6)
         settings.body().addWidget(widgets.SectionLabel("Encodage"))
+        self.profile_bar = ProfileBar(
+            "video", ProfileStore(), self.export_profile, self.apply_profile)
+        settings.add(self.profile_bar)
 
         self.crf_slider = QSlider(Qt.Orientation.Horizontal)
         self.crf_slider.setValue(23)
@@ -476,6 +482,10 @@ class VideoPage(QWidget):
         self.browse_output = widgets.small_ghost("Choisir…", "folder")
         self.browse_output.clicked.connect(self._browse_output)
         output_row.addWidget(self.browse_output)
+        self.open_output = widgets.small_ghost("Ouvrir", "folder")
+        self.open_output.setToolTip("Ouvrir le dossier de sortie")
+        self.open_output.clicked.connect(self._open_output_folder)
+        output_row.addWidget(self.open_output)
         output_row.addStretch(1)
         self.delta_pill = widgets.Pill("—", theme.COLORS["text_faint"])
         output_row.addWidget(self.delta_pill)
@@ -599,6 +609,72 @@ class VideoPage(QWidget):
             if audio != 1 or subs:
                 summary += " · %d audio / %d sous-titres" % (audio, subs)
         return batch.BatchTemplate("video", self._format_key, summary, settings)
+
+    def export_profile(self):
+        data = self.audio_combo.currentData() or ("auto", None)
+        return {
+            "format": self._format_key,
+            "crf": self.crf_slider.value(),
+            "speed": self.speed_combo.currentData() or "balanced",
+            "size_index": self.size_combo.currentIndex(),
+            "fill": self.fill_check.isChecked(),
+            "fps_index": self.fps_combo.currentIndex(),
+            "angle_index": self.angle_combo.currentIndex(),
+            "speed_factor_index": self.speed_factor_combo.currentIndex(),
+            "audio_mode": data[0],
+            "audio_bitrate": data[1],
+            "metadata": self.metadata_check.isChecked(),
+        }
+
+    def apply_profile(self, profile):
+        if profile is None:
+            self._active_profile = None
+            return
+        if not isinstance(profile, dict):
+            return
+        self._active_profile = dict(profile)
+        key = profile.get("format")
+        if key in formats.FORMAT_KEYS and engine.format_supported(key):
+            self.set_format(key)
+        controls = (self.crf_slider, self.speed_combo, self.size_combo,
+                    self.fill_check, self.fps_combo, self.angle_combo,
+                    self.speed_factor_combo, self.audio_combo,
+                    self.metadata_check)
+        for control in controls:
+            control.blockSignals(True)
+        crf = profile.get("crf")
+        if isinstance(crf, int):
+            self.crf_slider.setValue(max(self.crf_slider.minimum(),
+                                         min(self.crf_slider.maximum(), crf)))
+        speed = self.speed_combo.findData(profile.get("speed"))
+        if speed >= 0:
+            self.speed_combo.setCurrentIndex(speed)
+        size = profile.get("size_index")
+        if (isinstance(size, int) and 0 <= size < self.size_combo.count()
+                and self.size_combo.itemData(size) != CUSTOM_SIZE):
+            self.size_combo.setCurrentIndex(size)
+        self.fill_check.setChecked(bool(profile.get("fill", False)))
+        for combo, field in ((self.fps_combo, "fps_index"),
+                             (self.angle_combo, "angle_index"),
+                             (self.speed_factor_combo,
+                              "speed_factor_index")):
+            index = profile.get(field)
+            if isinstance(index, int) and 0 <= index < combo.count():
+                combo.setCurrentIndex(index)
+        mode = profile.get("audio_mode") or "auto"
+        bitrate = profile.get("audio_bitrate")
+        index = self._audio_index(mode, bitrate)
+        if index < 0 and mode == "copy":
+            index = self._audio_index("auto", bitrate)
+        if index >= 0:
+            self.audio_combo.setCurrentIndex(index)
+        self.metadata_check.setChecked(bool(profile.get("metadata", True)))
+        for control in controls:
+            control.blockSignals(False)
+        self._update_quality_label()
+        self._size_mode_changed()
+        self._refresh_controls()
+        self._settings_changed()
 
     def _settings(self):
         width, height = self._frame_size()
@@ -1176,6 +1252,7 @@ class VideoPage(QWidget):
         self._info = info
         self._audio_tracks = None
         self._subtitle_tracks = ()
+        self._active_profile = None
         self._loading = True
         self.copy_check.setChecked(False)
         self._loading = False
@@ -1216,6 +1293,8 @@ class VideoPage(QWidget):
                             if engine.format_supported(key)), "mp4")
         self._format_key = ""
         self.set_format(guessed)
+        if self._active_profile:
+            self.apply_profile(self._active_profile)
 
         self._last_auto_output = ""
         self._sync_auto_output()
@@ -1251,6 +1330,11 @@ class VideoPage(QWidget):
             self, "Choisir une vidéo", "", FILE_FILTER)
         if path:
             self.load_source(path)
+
+    def _open_output_folder(self):
+        if not widgets.open_folder(self.output_edit.text().strip()):
+            self._set_note("Dossier de sortie introuvable.",
+                           theme.COLORS["amber"])
 
     def _browse_output(self):
         video_format = formats.get_format(self._format_key)
@@ -1414,6 +1498,7 @@ class VideoPage(QWidget):
         self._benchmarking = False
         self._audio_tracks = None
         self._subtitle_tracks = ()
+        self._active_profile = None
         self._refresh_controls()
 
     # -- comparaison et conversion ----------------------------------------

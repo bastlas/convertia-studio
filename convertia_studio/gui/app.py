@@ -18,6 +18,7 @@ def run(argv=None):
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setApplicationVersion(__version__)
+    app.setOrganizationName("ConvertiaStudio")
     app.setWindowIcon(window_icon())
     theme.apply_palette(app)
 

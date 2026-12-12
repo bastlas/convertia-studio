@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 2.10.0 — 12 décembre 2026
+
+Profils et confort (lot 7) :
+
+- **profils nommés** pour Audio, Image et Vidéo : enregistrement des réglages
+  actuels (format, qualité, débit, options) dans un fichier JSON, application
+  en un clic, remplacement et suppression ; les profils survivent aux mises à
+  jour et sont repris après le chargement d'une nouvelle source ;
+- **mémoire de la fenêtre** : taille/position et dernière page ouverte sont
+  restaurées au démarrage ;
+- bouton **« Ouvrir »** à côté du fichier de sortie des pages Audio, Image et
+  Vidéo, ainsi que dans le traitement par lot ;
+- les réglages de profil ne contiennent pas la découpe, le recadrage ni les
+  pistes, qui dépendent de la source ;
+- tests du stockage des profils, 139 tests, version 2.10.0.
+
 ## 2.9.0 — 11 décembre 2026
 
 Confort du traitement par lot et veille (lot 6.1) :

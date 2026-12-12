@@ -130,6 +130,10 @@ class BatchDialog(QDialog):
         self._choose_output = widgets.small_ghost("Choisir…", "folder")
         self._choose_output.clicked.connect(self._choose_output_folder)
         output_row.addWidget(self._choose_output)
+        self._open_output = widgets.small_ghost("Ouvrir", "folder")
+        self._open_output.setToolTip("Ouvrir le dossier de sortie")
+        self._open_output.clicked.connect(self._open_output_folder)
+        output_row.addWidget(self._open_output)
         options.add_layout(output_row)
         root.addWidget(options)
 
@@ -266,6 +270,11 @@ class BatchDialog(QDialog):
                 card["check"].setChecked(True)
                 self._auto_checked.add(kind)
         self._update_action()
+
+    def _open_output_folder(self):
+        if not widgets.open_folder(self._output_edit.text().strip()):
+            self.console.warn("Dossier de sortie introuvable ou pas encore "
+                              "créé.")
 
     def _choose_output_folder(self):
         folder = QFileDialog.getExistingDirectory(
@@ -494,7 +503,8 @@ class BatchDialog(QDialog):
 
     def _set_controls(self, enabled):
         for widget in (self._recursive, self._output_edit,
-                       self._choose_output, self._parallel):
+                       self._choose_output, self._open_output,
+                       self._parallel):
             widget.setEnabled(enabled)
         for kind, card in self._cards.items():
             available = (enabled and self._scan is not None

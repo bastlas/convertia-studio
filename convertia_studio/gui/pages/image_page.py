@@ -14,8 +14,10 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog,
 
 from ... import batch
 from ...paths import same_path
+from ...profiles import ProfileStore
 from ...image import engine, formats
 from .. import theme, widgets
+from ..profile_bar import ProfileBar
 from ..crop_dialog import CropDialog
 from ..worker import (ImageConvertWorker, ImageDescribeWorker,
                       ImageEstimateWorker, ImagePreviewWorker,
@@ -132,6 +134,7 @@ class ImagePage(QWidget):
         self._source_preview_worker = None
         self._source_preview_token = 0
         self._shutting_down = False
+        self._active_profile = None
         self._preview_worker = None
         self._preview_pending = False
         self._preview_token = 0
@@ -370,6 +373,9 @@ class ImagePage(QWidget):
         self.gps_check.setEnabled(False)
         self.gps_check.stateChanged.connect(self._settings_changed)
         settings.add(self.gps_check)
+        self.profile_bar = ProfileBar(
+            "image", ProfileStore(), self.export_profile, self.apply_profile)
+        settings.add(self.profile_bar)
         column.addWidget(settings)
 
         output = widgets.Card(padding=12, spacing=8)
@@ -384,6 +390,10 @@ class ImagePage(QWidget):
         self.browse_output = widgets.small_ghost("Choisir…", "folder")
         self.browse_output.clicked.connect(self._browse_output)
         output_row.addWidget(self.browse_output)
+        self.open_output = widgets.small_ghost("Ouvrir", "folder")
+        self.open_output.setToolTip("Ouvrir le dossier de sortie")
+        self.open_output.clicked.connect(self._open_output_folder)
+        output_row.addWidget(self.open_output)
         output_row.addStretch(1)
         self.delta_pill = widgets.Pill("—", theme.COLORS["text_faint"])
         output_row.addWidget(self.delta_pill)
@@ -466,6 +476,39 @@ class ImagePage(QWidget):
             summary += " · GPS retiré"
         return batch.BatchTemplate("image", self._format_key,
                                    "Page Image · " + summary, settings)
+
+    def export_profile(self):
+        return {
+            "format": self._format_key,
+            "quality": self.quality_slider.value(),
+            "keep_metadata": self.metadata_check.isChecked(),
+            "strip_gps": self.gps_check.isChecked(),
+        }
+
+    def apply_profile(self, profile):
+        if profile is None:
+            self._active_profile = None
+            return
+        if not isinstance(profile, dict):
+            return
+        self._active_profile = dict(profile)
+        key = profile.get("format")
+        if key in formats.FORMAT_KEYS and engine.output_supported(key):
+            self.set_format(key)
+        quality = profile.get("quality")
+        if isinstance(quality, int) and 1 <= quality <= 100:
+            self.quality_slider.blockSignals(True)
+            self.quality_slider.setValue(quality)
+            self.quality_slider.blockSignals(False)
+            self.quality_value.setText(str(quality))
+        self.metadata_check.blockSignals(True)
+        self.gps_check.blockSignals(True)
+        self.metadata_check.setChecked(bool(profile.get("keep_metadata", True)))
+        self.gps_check.setChecked(bool(profile.get("strip_gps", False)))
+        self.metadata_check.blockSignals(False)
+        self.gps_check.blockSignals(False)
+        self._refresh_controls()
+        self._settings_changed()
 
     def _settings(self):
         flip_h, flip_v = MIRRORS[self.mirror_combo.currentIndex()][1]
@@ -722,6 +765,8 @@ class ImagePage(QWidget):
 
         self._last_auto_output = ""
         self._sync_auto_output()
+        if self._active_profile:
+            self.apply_profile(self._active_profile)
         self.before_label.setText(engine.human_size(info.size))
         self.after_label.setText("calcul…")
         self.delta_pill.setText("…")
@@ -760,6 +805,11 @@ class ImagePage(QWidget):
             self, "Choisir une image", "", FILE_FILTER)
         if path:
             self.load_source(path)
+
+    def _open_output_folder(self):
+        if not widgets.open_folder(self.output_edit.text().strip()):
+            self._set_note("Dossier de sortie introuvable.",
+                           theme.COLORS["amber"])
 
     def _browse_output(self):
         image_format = formats.get_format(self._format_key)

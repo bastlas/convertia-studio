@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
 from ... import batch, jobs
 from ...paths import same_path
 from ...audio import formats
+from ...profiles import ProfileStore
 from .. import theme, widgets
+from ..profile_bar import ProfileBar
 from ..worker import ConvertWorker, DescribeWorker
 
 FILE_FILTER = (
@@ -118,6 +120,7 @@ class AudioPage(QWidget):
         self._busy = False
         self._last_auto_output = ""
         self._shutting_down = False
+        self._active_profile = None
 
         self.setAcceptDrops(True)
         self._build()
@@ -249,6 +252,9 @@ class AudioPage(QWidget):
             "projet Audacity sont repris quand ils existent.")
         self.metadata_check.stateChanged.connect(self._options_changed)
         settings.add(self.metadata_check)
+        self.profile_bar = ProfileBar(
+            "audio", ProfileStore(), self.export_profile, self.apply_profile)
+        settings.add(self.profile_bar)
         column.addWidget(settings)
 
         output = widgets.Card()
@@ -261,6 +267,10 @@ class AudioPage(QWidget):
         self.browse_output = widgets.GhostButton("Choisir…", icon_kind="folder")
         self.browse_output.clicked.connect(self._browse_output)
         browse_row.addWidget(self.browse_output)
+        self.open_output = widgets.small_ghost("Ouvrir", "folder")
+        self.open_output.setToolTip("Ouvrir le dossier de sortie")
+        self.open_output.clicked.connect(self._open_output_folder)
+        browse_row.addWidget(self.open_output)
         self.size_hint = QLabel("")
         self.size_hint.setObjectName("Faint")
         browse_row.addWidget(self.size_hint, 1, Qt.AlignmentFlag.AlignRight)
@@ -287,6 +297,47 @@ class AudioPage(QWidget):
         return column
 
     # -- état -----------------------------------------------------------
+    def export_profile(self):
+        return {
+            "format": self._format_key,
+            "bitrate": self.bitrate_combo.currentText(),
+            "depth": self.depth_combo.currentData(),
+            "sample_rate": self.rate_combo.currentData(),
+            "mono": self.mono_check.isChecked(),
+            "metadata": self.metadata_check.isChecked(),
+        }
+
+    def apply_profile(self, profile):
+        if profile is None:
+            self._active_profile = None
+            return
+        if not isinstance(profile, dict):
+            return
+        self._active_profile = dict(profile)
+        key = profile.get("format")
+        if key in formats.FORMAT_KEYS:
+            self.set_format(key)
+        for combo in (self.bitrate_combo, self.depth_combo, self.rate_combo,
+                      self.mono_check, self.metadata_check):
+            combo.blockSignals(True)
+        if profile.get("bitrate") in [
+                self.bitrate_combo.itemText(index)
+                for index in range(self.bitrate_combo.count())]:
+            self.bitrate_combo.setCurrentText(profile["bitrate"])
+        depth = self.depth_combo.findData(profile.get("depth"))
+        if depth >= 0:
+            self.depth_combo.setCurrentIndex(depth)
+        rate = self.rate_combo.findData(profile.get("sample_rate"))
+        if rate >= 0:
+            self.rate_combo.setCurrentIndex(rate)
+        self.mono_check.setChecked(bool(profile.get("mono", False)))
+        self.metadata_check.setChecked(bool(profile.get("metadata", True)))
+        for combo in (self.bitrate_combo, self.depth_combo, self.rate_combo,
+                      self.mono_check, self.metadata_check):
+            combo.blockSignals(False)
+        self._options_changed()
+        self._refresh_controls()
+
     def _current_options(self):
         return {
             "bitrate": self.bitrate_combo.currentText(),
@@ -414,6 +465,8 @@ class AudioPage(QWidget):
         self._sync_auto_output()
         self.status.setText("Prêt à convertir")
         self.statusMessage.emit("Source chargée")
+        if self._active_profile:
+            self.apply_profile(self._active_profile)
         self._refresh_controls()
 
     def _source_failed(self, message):
@@ -429,6 +482,10 @@ class AudioPage(QWidget):
             self, "Choisir un média", "", FILE_FILTER)
         if path:
             self.load_source(path)
+
+    def _open_output_folder(self):
+        if not widgets.open_folder(self.output_edit.text().strip()):
+            self.console.warn("Dossier de sortie introuvable.")
 
     def _browse_output(self):
         audio_format = formats.get_format(self._format_key)

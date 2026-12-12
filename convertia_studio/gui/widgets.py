@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import (Property, QEasingCurve, QEvent, QPointF, QPropertyAnimation,
-                            QRectF, QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QPainter, QPainterPath, QPen,
-                           QPixmap, QRadialGradient)
+from PySide6.QtCore import (Property, QEasingCurve, QEvent, QPointF,
+                            QPropertyAnimation, QRectF, QSize, Qt, QTimer,
+                            QUrl, Signal)
+from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QIcon,
+                           QPainter, QPainterPath, QPen, QPixmap,
+                           QRadialGradient)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsDropShadowEffect, QLabel,
                                QPushButton, QScrollArea, QSizePolicy, QTextEdit,
                                QVBoxLayout, QWidget)
@@ -994,6 +996,18 @@ def small_ghost(text, icon_kind=None):
     button.setFixedHeight(28)
     button.setFont(theme.ui_font(11, QFont.Weight.Medium))
     return button
+
+
+def open_folder(path):
+    """Ouvre le dossier contenant ``path`` dans le gestionnaire de fichiers."""
+    if not path:
+        return False
+    path = os.path.abspath(os.path.expanduser(os.fspath(path)))
+    if not os.path.isdir(path):
+        path = os.path.dirname(path)
+    if not os.path.isdir(path):
+        return False
+    return QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
 
 # --------------------------------------------------------------------------
