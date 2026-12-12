@@ -13,7 +13,7 @@ from .. import ffmpeg_tools
 from ..cancellation import Cancelled, is_cancelled
 from ..image.engine import human_size
 from ..paths import same_path
-from ..space import SpaceError, ensure_space
+from ..space import SpaceError, cleanup_temporary, ensure_space
 from ..wakelock import keep_awake
 from . import formats, hardware as hardware_mod
 
@@ -1070,6 +1070,7 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None):
         ensure_space(directory or ".", int(expected * factor), "la vidéo")
     except SpaceError as error:
         raise VideoError(str(error)) from error
+    cleanup_temporary(directory or ".")
 
     handle, temporary = tempfile.mkstemp(
         dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)

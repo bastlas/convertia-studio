@@ -1,5 +1,25 @@
 # Journal des versions
 
+## 2.12.0 — 12 décembre 2026
+
+Finitions et robustesse (lot 9) :
+
+- traitement par lot : lorsque des sorties existent, choix explicite
+  **Ignorer / Remplacer / Renommer / Annuler** ; le remplacement écrase la
+  sortie au lieu de créer `-2`, `-3`… ;
+- contrôle de l'espace disque **global** avant un lot, en plus du contrôle de
+  chaque fichier ;
+- nettoyage automatique des fichiers temporaires `.convertia-*` abandonnés
+  depuis plus de 24 h (après un crash) ;
+- mémorisation du dernier dossier de sortie de chaque page ;
+- fin de conversion signalée par un clignotement de la fenêtre (barre des
+  tâches) ;
+- export du journal du lot en `.txt` ;
+- rapport de crash automatique dans `diagnostics/` avec trace complète, en
+  plus du rapport de diagnostic ;
+- tests du remplacement, du nettoyage et des rapports de crash, 150 tests,
+  version 2.12.0.
+
 ## 2.11.0 — 12 décembre 2026
 
 Fiabilité et diagnostic (lot 8) :

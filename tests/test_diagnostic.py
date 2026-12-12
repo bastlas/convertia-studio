@@ -17,6 +17,22 @@ class TestDiagnostic(unittest.TestCase):
         self.assertIn("Système", text)
         self.assertIn("ffmpeg", text)
 
+    def test_crash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "crash.txt")
+            try:
+                raise RuntimeError("boum")
+            except RuntimeError:
+                import sys
+
+                exc_type, exc, tb = sys.exc_info()
+                result = diagnostic.write_crash(exc_type, exc, tb, path)
+            self.assertEqual(result, path)
+            with open(path, "r", encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("RuntimeError: boum", text)
+            self.assertIn("=== Exception ===", text)
+
     def test_ecriture(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "diag.txt")

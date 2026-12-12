@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QSizePolicy,
+from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
+                               QComboBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QSizePolicy,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ... import batch, jobs
@@ -121,6 +122,7 @@ class AudioPage(QWidget):
         self._last_auto_output = ""
         self._shutting_down = False
         self._active_profile = None
+        self._qsettings = QSettings()
 
         self.setAcceptDrops(True)
         self._build()
@@ -492,6 +494,12 @@ class AudioPage(QWidget):
         suggested = self.output_edit.text().strip() or (
             jobs.default_output_path(self._source.path, self._format_key)
             if self._source else "")
+        if not self.output_edit.text().strip():
+            saved = self._qsettings.value("paths/audio_output", "")
+            if saved and os.path.isdir(saved):
+                suggested = os.path.join(saved,
+                                         os.path.basename(suggested)
+                                         or "sortie" + audio_format.extension)
         path, _selected = QFileDialog.getSaveFileName(
             self, "Fichier de sortie", suggested,
             "%s (*%s);;Tous les fichiers (*)" % (audio_format.label,
@@ -499,6 +507,8 @@ class AudioPage(QWidget):
         if path:
             self.output_edit.setText(path)
             self._last_auto_output = path
+            self._qsettings.setValue("paths/audio_output",
+                                     os.path.dirname(path))
 
     # -- conversion -----------------------------------------------------
     def start_conversion(self):
@@ -551,7 +561,10 @@ class AudioPage(QWidget):
                            size, result["elapsed"]))
         for warning in result.get("warnings", []):
             self.console.warn(warning)
+        self._qsettings.setValue("paths/audio_output",
+                                 os.path.dirname(os.path.abspath(result["path"])))
         self.statusMessage.emit("Conversion terminée")
+        QApplication.alert(self.window(), 2500)
         self._refresh_controls()
 
     def _on_failed(self, message):

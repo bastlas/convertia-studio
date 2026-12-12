@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import time
+import traceback
 
 from . import APP_NAME, __version__
 from . import ffmpeg_tools
@@ -60,6 +61,21 @@ def report():
     except Exception as error:  # noqa: BLE001 - diagnostic best-effort
         lines.append("Encodeurs matériels : erreur (%s)" % error)
     return "\n".join(lines)
+
+
+def write_crash(exc_type, exc, tb, path=None):
+    """Écrit un rapport de crash avec la trace complète."""
+    if path is None:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        directory = config_directory() / "diagnostics"
+        path = directory / ("crash-%s.txt" % stamp)
+    path = os.fspath(path)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(report())
+        handle.write("\n\n=== Exception ===\n")
+        handle.writelines(traceback.format_exception(exc_type, exc, tb))
+    return path
 
 
 def write_report(path=None):

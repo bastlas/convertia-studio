@@ -30,6 +30,23 @@ class TestSpace(unittest.TestCase):
         with mock.patch("shutil.disk_usage", side_effect=OSError("inconnu")):
             space.ensure_space(".", 100 * 1024 * 1024)
 
+    def test_nettoyage_temporaires_anciens(self):
+        import time
+
+        with tempfile.TemporaryDirectory() as directory:
+            old = os.path.join(directory, ".convertia-vieux.mp4")
+            recent = os.path.join(directory, ".convertia-recent.mp4")
+            with open(old, "wb") as handle:
+                handle.write(b"x")
+            with open(recent, "wb") as handle:
+                handle.write(b"x")
+            two_days = time.time() - 2 * 24 * 3600
+            os.utime(old, (two_days, two_days))
+            removed = space.cleanup_temporary(directory)
+            self.assertEqual(removed, 1)
+            self.assertFalse(os.path.exists(old))
+            self.assertTrue(os.path.exists(recent))
+
     def test_human_size(self):
         self.assertEqual(space.human_size(512), "512 o")
         self.assertEqual(space.human_size(1024 * 1024), "1,0 Mio")

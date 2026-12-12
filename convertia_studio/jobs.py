@@ -22,7 +22,7 @@ from .audio import formats
 from .cancellation import Cancelled, is_cancelled
 from .audio.project import Aup4Error, Project, format_duration
 from .paths import same_path
-from .space import SpaceError, ensure_space
+from .space import SpaceError, cleanup_temporary, ensure_space
 from .wakelock import keep_awake
 
 #: Extensions de fichiers audio « classiques » acceptées en entrée
@@ -227,6 +227,7 @@ def convert(source, dest, format_key, options=None, progress=None, cancel=None):
             info, fmt, options), "le fichier audio")
     except SpaceError as error:
         raise ConvertError(str(error)) from error
+    cleanup_temporary(directory or ".")
 
     handle, temporary = tempfile.mkstemp(
         dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)

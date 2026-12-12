@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 
 from PIL import __version__ as pillow_version
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
+                               QComboBox, QFileDialog,
                                QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QSizePolicy, QSlider, QSpinBox,
                                QStackedWidget, QVBoxLayout, QWidget)
@@ -135,6 +136,7 @@ class ImagePage(QWidget):
         self._source_preview_token = 0
         self._shutting_down = False
         self._active_profile = None
+        self._qsettings = QSettings()
         self._preview_worker = None
         self._preview_pending = False
         self._preview_token = 0
@@ -816,6 +818,12 @@ class ImagePage(QWidget):
         suggested = self.output_edit.text().strip() or (
             engine.default_output_path(self._info.path, self._format_key)
             if self._info else "")
+        if not self.output_edit.text().strip():
+            saved = self._qsettings.value("paths/image_output", "")
+            if saved and os.path.isdir(saved):
+                suggested = os.path.join(saved,
+                                         os.path.basename(suggested)
+                                         or "sortie" + image_format.extension)
         path, _selected = QFileDialog.getSaveFileName(
             self, "Fichier de sortie", suggested,
             "%s (*%s);;Tous les fichiers (*)" % (image_format.label,
@@ -823,6 +831,8 @@ class ImagePage(QWidget):
         if path:
             self.output_edit.setText(path)
             self._last_auto_output = path
+            self._qsettings.setValue("paths/image_output",
+                                     os.path.dirname(path))
 
     # -- aperçu de la source ---------------------------------------------
     def _start_source_preview(self):
@@ -1087,7 +1097,10 @@ class ImagePage(QWidget):
             self._set_note("Fichier écrit : %s (%s)"
                            % (os.path.basename(result["path"]), delta),
                            theme.COLORS["green"])
+        self._qsettings.setValue("paths/image_output",
+                                 os.path.dirname(os.path.abspath(result["path"])))
         self.statusMessage.emit("Conversion terminée")
+        QApplication.alert(self.window(), 2500)
         self._refresh_controls()
 
     def _on_failed(self, message):

@@ -6,15 +6,16 @@ import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
+                               QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+                               QMessageBox, QVBoxLayout)
 
 from .. import batch
 from ..audio import formats as audio_formats
 from ..image import engine as image_engine
 from ..image import formats as image_formats
 from ..paths import normalize_path
+from ..space import SpaceError, cleanup_temporary, ensure_space
 from ..video import engine as video_engine
 from ..video import formats as video_formats
 from . import theme, widgets
@@ -172,6 +173,10 @@ class BatchDialog(QDialog):
         self._cancel.clicked.connect(self._cancel_requested)
         self._cancel.setVisible(False)
         buttons.addWidget(self._cancel)
+        self._export_log = widgets.small_ghost("Journal…")
+        self._export_log.setToolTip("Enregistrer le journal du lot")
+        self._export_log.clicked.connect(self._save_log)
+        buttons.addWidget(self._export_log)
         buttons.addStretch(1)
         close = widgets.GhostButton("Fermer")
         close.clicked.connect(self.reject)
@@ -344,20 +349,31 @@ class BatchDialog(QDialog):
         if not selected:
             self.console.warn("Aucun fichier à convertir.")
             return
+        formats_by_kind = self._formats_by_kind()
         all_entries = batch.build_entries(
-            self._scan, selected, self._formats_by_kind(), self._folder,
+            self._scan, selected, formats_by_kind, self._folder,
             output, recursive=self._recursive.isChecked())
         skip_entries = batch.build_entries(
-            self._scan, selected, self._formats_by_kind(), self._folder,
+            self._scan, selected, formats_by_kind, self._folder,
             output, recursive=self._recursive.isChecked(), skip_existing=True)
+        replace_entries = batch.build_entries(
+            self._scan, selected, formats_by_kind, self._folder,
+            output, recursive=self._recursive.isChecked(),
+            replace_existing=True)
         entries = all_entries
-        already = len(all_entries) - len(skip_entries)
+        already = sum(
+            1 for entry in replace_entries
+            if os.path.exists(entry.destination)
+            and os.path.normcase(os.path.abspath(entry.destination))
+            != os.path.normcase(os.path.abspath(entry.source)))
         if already:
             choice = self._ask_already_converted(already)
             if choice is None:
                 return
             if choice == "skip":
                 entries = skip_entries
+            elif choice == "replace":
+                entries = replace_entries
         if not entries:
             self.console.warn("Aucun fichier à convertir : tout est déjà "
                               "converti dans ce dossier de sortie.")
@@ -367,6 +383,14 @@ class BatchDialog(QDialog):
         except OSError as error:
             self.console.error("Dossier de sortie impossible : %s" % error)
             return
+        estimated = sum(batch.category_size(self._scan, kind)
+                        for kind in selected)
+        try:
+            ensure_space(output, estimated, "le lot")
+        except SpaceError as error:
+            self.console.error(str(error))
+            return
+        cleanup_temporary(output)
         settings = {kind: self._templates[kind].settings for kind in selected}
         self._entries = entries
         self._fractions = [0.0] * len(entries)
@@ -410,19 +434,23 @@ class BatchDialog(QDialog):
                        "semblent" if count > 1 else "semble",
                        "s" if count > 1 else ""))
         box.setInformativeText(
-            "Voulez-vous ignorer les fichiers déjà convertis et ne traiter "
-            "que les nouveaux ?")
-        ignore = box.addButton("Ignorer et continuer",
-                               QMessageBox.ButtonRole.AcceptRole)
-        convert = box.addButton("Convertir quand même",
+            "Ignorer garde les sorties existantes et ne traite que les "
+            "nouveaux fichiers. Remplacer écrase les sorties portant le même "
+            "nom. Renommer crée des fichiers -2, -3…")
+        ignore = box.addButton("Ignorer", QMessageBox.ButtonRole.AcceptRole)
+        replace = box.addButton("Remplacer",
                                 QMessageBox.ButtonRole.DestructiveRole)
+        rename = box.addButton("Renommer",
+                               QMessageBox.ButtonRole.ActionRole)
         box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(ignore)
         box.exec()
         if box.clickedButton() is ignore:
             return "skip"
-        if box.clickedButton() is convert:
-            return "all"
+        if box.clickedButton() is replace:
+            return "replace"
+        if box.clickedButton() is rename:
+            return "rename"
         return None
 
     def _on_item_started(self, index, source):
@@ -472,6 +500,25 @@ class BatchDialog(QDialog):
         self.console.error("%s : %s" % (os.path.basename(entry.source),
                                         message))
 
+    def _save_log(self):
+        text = self.console.toPlainText().strip()
+        if not text:
+            self.console.warn("Le journal est vide.")
+            return
+        suggested = os.path.join(self._output_edit.text().strip()
+                                 or self._folder, "journal-lot.txt")
+        path, _selected = QFileDialog.getSaveFileName(
+            self, "Enregistrer le journal", suggested, "Texte (*.txt)")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+        except OSError as error:
+            self.console.error("Journal impossible : %s" % error)
+            return
+        self.console.ok("Journal enregistré : %s" % widgets.elide(path, 48))
+
     def _on_all_done(self, converted, failed, remaining, cancelled):
         self._busy = False
         self._running.clear()
@@ -493,6 +540,8 @@ class BatchDialog(QDialog):
         self._set_controls(True)
         self._convert.setText("Convertir à nouveau")
         self._convert.setEnabled(self._total_selected() > 0)
+        if not cancelled:
+            QApplication.alert(self.window(), 2500)
 
     def shutdown(self):
         """Annule le fichier en cours et attend la fin du worker."""

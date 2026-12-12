@@ -121,6 +121,18 @@ class TestBatchPlan(unittest.TestCase):
             self.assertNotEqual(entries[0].destination, existing)
             self.assertTrue(entries[0].destination.endswith("photo-2.webp"))
 
+    def test_fichier_existant_remplace(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_image(os.path.join(root, "photo.jpg"))
+            output = os.path.join(root, "sortie")
+            existing = write_image(os.path.join(output, "photo.webp"))
+            scan = batch.scan(root, recursive=False)
+            entries = batch.build_entries(
+                scan, ["image"], {"image": "webp"}, root, output,
+                replace_existing=True)
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0].destination, existing)
+
     def test_fichier_existant_non_ecrase(self):
         os.makedirs(self.output, exist_ok=True)
         existing = os.path.join(self.output, "photo.webp")

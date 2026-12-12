@@ -21,7 +21,7 @@ from PIL import Image, ImageOps, PngImagePlugin, UnidentifiedImageError
 
 from ..cancellation import Cancelled, is_cancelled
 from ..paths import same_path
-from ..space import SpaceError, ensure_space
+from ..space import SpaceError, cleanup_temporary, ensure_space
 from ..wakelock import keep_awake
 from . import formats
 
@@ -947,6 +947,7 @@ def convert(source, dest, format_key, settings, progress=None, cancel=None,
         ensure_space(directory or ".", len(data), "l'image")
     except SpaceError as error:
         raise ImageError(str(error)) from error
+    cleanup_temporary(directory or ".")
 
     temporary = None
     try:

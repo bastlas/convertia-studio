@@ -7,7 +7,9 @@ métadonnées, le conteneur et les arrondis des estimations.
 
 from __future__ import annotations
 
+import os
 import shutil
+import time
 
 MARGIN_BYTES = 32 * 1024 * 1024
 
@@ -26,6 +28,32 @@ def human_size(size):
             text = "%.1f" % size if size < 100 else "%.0f" % size
             return "%s %s" % (text.replace(".", ","), unit)
     return "%.1f Tio" % size
+
+
+def cleanup_temporary(directory, max_age=24 * 3600):
+    """Supprime les fichiers ``.convertia-*`` abandonnés par un crash.
+
+    Seuls les fichiers plus vieux que ``max_age`` sont touchés : une autre
+    instance en cours de conversion ne doit pas être perturbée.
+    """
+    try:
+        entries = os.listdir(directory or ".")
+    except OSError:
+        return 0
+    now = time.time()
+    removed = 0
+    for name in entries:
+        if not name.startswith(".convertia-"):
+            continue
+        path = os.path.join(directory or ".", name)
+        try:
+            if (os.path.isfile(path)
+                    and now - os.path.getmtime(path) > max_age):
+                os.unlink(path)
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def ensure_space(directory, needed, label="conversion"):

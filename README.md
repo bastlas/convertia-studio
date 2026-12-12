@@ -216,9 +216,11 @@ la plateforme) et concernent le format, la qualité, le débit et les options
 durables. La découpe, le recadrage et les pistes restent propres à chaque
 source.
 
-La taille et la position de la fenêtre ainsi que la dernière page ouverte sont
-également mémorisées. Les pages Audio, Image et Vidéo, comme le traitement par
-lot, proposent un bouton **« Ouvrir »** pour afficher le dossier de sortie.
+La taille et la position de la fenêtre, la dernière page ouverte et le dernier
+dossier de sortie de chaque page sont mémorisés. Les pages Audio, Image et
+Vidéo, comme le traitement par lot, proposent un bouton **« Ouvrir »** pour
+afficher le dossier de sortie. Le journal du lot peut être exporté en `.txt`,
+et la fin d'une conversion clignote dans la barre des tâches.
 
 ## Traiter un dossier
 
@@ -239,10 +241,11 @@ glisser-déposer d'un dossier sur la fenêtre) ouvre le traitement par lot :
    l'annulation (y compris les fichiers en cours) et un bilan (convertis /
    échecs) ; les réglages de métadonnées et de pistes des pages sont repris.
 
-Si le dossier de sortie contient déjà des fichiers **plus récents que leurs
-sources**, une boîte propose de les ignorer ou de les reconvertir. En mode
-« ignorer », les fichiers à jour ne sont pas renommés en `-2`, `-3`… et seuls
-les nouveaux fichiers sont traités.
+Si le dossier de sortie contient déjà des fichiers, une boîte propose de les
+**ignorer**, de les **remplacer** ou de les **renommer** en `-2`, `-3`… En
+mode « ignorer », seuls les nouveaux fichiers sont traités ; en mode
+« remplacer », les sorties portant le même nom sont écrasées. L'espace disque
+disponible est vérifié globalement avant de lancer le lot.
 
 Les fichiers source ne sont jamais écrasés : en cas de nom déjà pris, un
 suffixe `-2`, `-3`… est ajouté. Les extensions inconnues sont ignorées et
@@ -439,8 +442,9 @@ Chaque section suit le même schéma ; `image/` et `video/` servent d'exemples.
 
 Le bouton **« Diagnostic »** du pied de fenêtre enregistre un rapport texte
 dans le dossier de configuration (`diagnostics/`) : version, système, chemins
-et version de ffmpeg, espace disque et encodeurs matériels détectés. La même
-information est disponible avec :
+et version de ffmpeg, espace disque et encodeurs matériels détectés. En cas
+d'erreur inattendue, un rapport de crash avec la trace complète est aussi
+écrit dans ce dossier. La même information est disponible avec :
 
 ```bash
 python3 -m convertia_studio --diagnostic
