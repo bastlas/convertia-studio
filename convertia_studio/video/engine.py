@@ -44,6 +44,7 @@ class AudioTrack:
     language: str | None = None
     title: str | None = None
     default: bool = False
+    forced: bool = False
 
     @property
     def label(self):
@@ -55,6 +56,8 @@ class AudioTrack:
             parts.append(self.language)
         if self.title:
             parts.append(self.title)
+        if self.forced:
+            parts.append("forcé")
         if self.default:
             parts.append("défaut")
         return " · ".join(parts)
@@ -180,11 +183,15 @@ class VideoSettings:
 
 
 def format_duration(seconds):
-    """« 2 min 14 s » ou « 45 s »."""
+    """« 2 min 14 s », « 45 s » ou « 1,5 s » sous 10 secondes."""
     if seconds is None:
         return "durée inconnue"
-    seconds = max(0, round(seconds))
-    hours, rest = divmod(seconds, 3600)
+    seconds = max(0.0, float(seconds))
+    rounded = round(seconds, 1)
+    if rounded < 10.0:
+        return ("%.1f s" % rounded).replace(".", ",")
+    total = int(round(seconds))
+    hours, rest = divmod(total, 3600)
     minutes, secs = divmod(rest, 60)
     if hours:
         return "%d h %02d min" % (hours, minutes)
@@ -327,11 +334,13 @@ def describe(path):
             track_bitrate = int(stream.get("bit_rate") or 0) or None
         except (TypeError, ValueError):
             track_bitrate = None
+        disposition = stream.get("disposition") or {}
         audio_tracks.append(AudioTrack(
             index=index, codec=stream.get("codec_name"),
             channels=stream.get("channels"), bitrate=track_bitrate,
             language=tags.get("language"), title=tags.get("title"),
-            default=bool((stream.get("disposition") or {}).get("default"))))
+            default=bool(disposition.get("default")),
+            forced=bool(disposition.get("forced"))))
     subtitle_tracks = []
     for index, stream in enumerate(subtitle_streams):
         tags = stream.get("tags") or {}
@@ -554,13 +563,28 @@ def audio_copy_supported(info, fmt):
 
 
 def selected_audio_tracks(info, settings):
-    """Pistes audio retenues (première par défaut)."""
+    """Pistes audio retenues (piste « défaut » de la source par défaut)."""
     if not info.has_audio or settings.audio_mode == "none":
         return []
     if settings.audio_tracks is None:
-        return list(info.audio_tracks[:1])
+        if not info.audio_tracks:
+            return []
+        default = next((track for track in info.audio_tracks
+                        if track.default), info.audio_tracks[0])
+        return [default]
     return [info.audio_tracks[index] for index in settings.audio_tracks
             if isinstance(index, int) and 0 <= index < len(info.audio_tracks)]
+
+
+def _audio_dispositions(audio_tracks):
+    """Préserve les drapeaux « défaut » et « forcé » des pistes audio."""
+    options = []
+    for index, track in enumerate(audio_tracks):
+        if track.default:
+            options += ["-disposition:a:%d" % index, "default"]
+        if track.forced:
+            options += ["-disposition:a:%d" % index, "forced"]
+    return options
 
 
 def selected_subtitle_tracks(info, settings):
@@ -736,6 +760,7 @@ def build_command(info, dest, format_key, settings,
         command += ["-c:v", "copy"]
         if audio_tracks:
             command += ["-c:a", "copy"]
+            command += _audio_dispositions(audio_tracks)
         else:
             command += ["-an"]
         if sub_tracks:
@@ -793,6 +818,7 @@ def build_command(info, dest, format_key, settings,
                     "-b:a", settings.audio_bitrate or fmt.default_audio_bitrate]
         if abs(float(settings.speed_factor or 1.0) - 1.0) > 1e-6:
             command += ["-filter:a", _tempo_chain(settings.speed_factor)]
+        command += _audio_dispositions(audio_tracks)
 
     if sub_tracks:
         command += ["-c:s", sub_codec]

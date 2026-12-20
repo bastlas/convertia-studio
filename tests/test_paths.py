@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -18,6 +19,29 @@ class TestPaths(unittest.TestCase):
         self.assertFalse(same_path("/tmp/a.png", "/tmp/b.png"))
         self.assertFalse(same_path(None, "/tmp/a.png"))
         self.assertEqual(normalize_path("a/../b"), normalize_path("b"))
+
+    def test_liens_symbolique_et_physique(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real = os.path.join(directory, "reel.wav")
+            with open(real, "wb") as handle:
+                handle.write(b"source")
+            hard = os.path.join(directory, "dur.wav")
+            try:
+                os.link(real, hard)
+            except OSError:
+                hard = None
+            if hard:
+                self.assertTrue(same_path(real, hard))
+            link = os.path.join(directory, "lien.wav")
+            try:
+                os.symlink(real, link)
+            except (OSError, NotImplementedError):
+                link = None
+            if link:
+                self.assertTrue(same_path(link, real))
+                self.assertEqual(normalize_path(link), normalize_path(real))
+                self.assertTrue(same_path(link, os.path.join(directory,
+                                                             "reel.wav")))
 
     def test_run_ffmpeg_annule_avant_lancement(self):
         token = CancelToken()

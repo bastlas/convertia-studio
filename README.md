@@ -274,7 +274,9 @@ glisser-déposer d'un dossier sur la fenêtre) ouvre le traitement par lot :
 4. la conversion traite **plusieurs fichiers à la fois** (1 à 8, choisi dans
    une liste, 2 par défaut) avec une progression agrégée, le journal,
    l'annulation (y compris les fichiers en cours) et un bilan (convertis /
-   échecs) ; les réglages de métadonnées et de pistes des pages sont repris.
+   échecs) ; les réglages de métadonnées et de pistes des pages sont repris ;
+5. avant de lancer, une fenêtre **récapitule le lot** (familles, formats,
+   réglages, nombre de fichiers et dossier de sortie) et demande confirmation.
 
 Si le dossier de sortie contient déjà des fichiers, une boîte propose de les
 **ignorer**, de les **remplacer** ou de les **renommer** en `-2`, `-3`… En
@@ -433,7 +435,8 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
   Rapide / Équilibré / Qualité ;
 - cadence 24, 25, 30, 50 ou 60 i/s, rotation 90° / 180°, vitesse 0,5× → 2× ;
 - audio AAC (MP4/MKV) ou Opus (WebM), copie de la piste source sans réencodage
-  quand le conteneur l'accepte, ou suppression ;
+  quand le conteneur l'accepte, ou suppression ; la piste marquée « défaut »
+  dans la source est choisie par défaut et ses drapeaux sont conservés ;
 - extraction de l'image courante en PNG, JPEG ou WebP ;
 - détail de la source avec codec, cadence (i/s), durée et débit ;
 - fenêtre de confirmation récapitulant les réglages avant conversion ;
@@ -469,6 +472,9 @@ image ne sont conservés qu'en MKV. La vitesse modifie le son avec `atempo`
   qui conservent le signal tel quel).
 
 ## Structure du projet
+
+Le backlog d'idées et d'améliorations est suivi dans
+[`docs/ameliorations.md`](docs/ameliorations.md).
 
 | Chemin | Rôle |
 | --- | --- |

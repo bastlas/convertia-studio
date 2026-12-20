@@ -532,6 +532,31 @@ class VideoTestCase(unittest.TestCase):
         self.assertEqual(subtitles[1], "eng")
         self.assertTrue(info.audio_tracks[0].default)
 
+    def test_piste_audio_par_defaut_et_disposition(self):
+        from dataclasses import replace
+
+        info = self._multi()
+        tracks = [replace(track, default=(position == 1),
+                          forced=(position == 1))
+                  for position, track in enumerate(info.audio_tracks)]
+        info = replace(info, audio_tracks=tracks)
+        settings = engine.VideoSettings()
+        selected = engine.selected_audio_tracks(info, settings)
+        self.assertEqual([track.index for track in selected], [1])
+        command = engine.build_command(
+            info, self.path("defaut.mp4"), "mp4", settings, hardware=None)
+        joined = " ".join(command)
+        self.assertIn("-map 0:a:1", joined)
+        self.assertIn("-disposition:a:0 default", joined)
+        self.assertIn("-disposition:a:0 forced", joined)
+        # source sans drapeau default : la première piste reste choisie
+        plain = replace(info, audio_tracks=[
+            replace(track, default=False, forced=False)
+            for track in info.audio_tracks])
+        self.assertEqual(
+            [track.index for track in engine.selected_audio_tracks(
+                plain, engine.VideoSettings())], [0])
+
     def test_commande_pistes_multiples(self):
         info = self._multi()
         settings = engine.VideoSettings(

@@ -66,7 +66,7 @@ class AudioFormat:
 FORMATS = (
     AudioFormat("mp4", "MP4 · AAC", ".mp4", "aac", "lossy",
                 "Vidéo-compatible, lecture partout", "256k", True, False,
-                ("-movflags", "+faststart", "-vn"), muxer="mp4"),
+                ("-movflags", "+faststart"), muxer="mp4"),
     AudioFormat("m4a", "M4A · AAC", ".m4a", "aac", "lossy",
                 "Même audio qu'un MP4, sans conteneur vidéo", "256k", True, False,
                 ("-movflags", "+faststart"), muxer="ipod"),

@@ -50,7 +50,6 @@ class ConfirmDialog(QDialog):
         cancel = widgets.GhostButton("Annuler")
         cancel.clicked.connect(self.reject)
         confirm = widgets.NeonButton("Convertir", icon_kind="spark")
-        confirm.setMinimumWidth(136)
         confirm.clicked.connect(self.accept)
         row.addWidget(cancel, 0, 0)
         row.addWidget(confirm, 0, 1)

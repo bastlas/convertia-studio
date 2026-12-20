@@ -1298,7 +1298,6 @@ class VideoPage(QWidget):
         self._info = info
         self._audio_tracks = None
         self._subtitle_tracks = ()
-        self._active_profile = None
         self._loading = True
         self.copy_check.setChecked(False)
         self._loading = False
@@ -1601,9 +1600,6 @@ class VideoPage(QWidget):
         if worker is self._benchmark_worker:
             self._benchmark_worker = None
         self._benchmarking = False
-        self._audio_tracks = None
-        self._subtitle_tracks = ()
-        self._active_profile = None
         self._refresh_controls()
 
     # -- comparaison et conversion ----------------------------------------

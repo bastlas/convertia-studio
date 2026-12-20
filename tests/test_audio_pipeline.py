@@ -251,6 +251,15 @@ class TestAudioMetadata(unittest.TestCase):
         self.assertEqual(tags.get("artist"), "Artiste")
         self.assertEqual(ffmpeg_tools.attached_picture(destination), 1)
 
+    def test_pochette_mp4_et_m4a(self):
+        source = self._tagged_mp3()
+        for key in ("mp4", "m4a"):
+            with self.subTest(format=key):
+                destination = self.path("sortie-pochette." + key)
+                jobs.convert(source, destination, key, {"bitrate": "128k"})
+                self.assertEqual(
+                    ffmpeg_tools.attached_picture(destination), 1)
+
     def test_tags_supprimes(self):
         source = self._tagged_mp3()
         destination = self.path("nu.flac")

@@ -19,6 +19,7 @@ from ..space import SpaceError, cleanup_temporary, ensure_space
 from ..video import engine as video_engine
 from ..video import formats as video_formats
 from . import theme, widgets
+from .confirm_dialog import ConfirmDialog
 from .worker import BatchWorker
 
 KIND_ORDER = ("image", "video", "audio")
@@ -366,6 +367,7 @@ class BatchDialog(QDialog):
             if os.path.exists(entry.destination)
             and os.path.normcase(os.path.abspath(entry.destination))
             != os.path.normcase(os.path.abspath(entry.source)))
+        choice = None
         if already:
             choice = self._ask_already_converted(already)
             if choice is None:
@@ -389,6 +391,49 @@ class BatchDialog(QDialog):
             ensure_space(output, estimated, "le lot")
         except SpaceError as error:
             self.console.error(str(error))
+            return
+        counts = {}
+        for entry in entries:
+            counts[entry.kind] = counts.get(entry.kind, 0) + 1
+        detail_parts = []
+        for kind in KIND_ORDER:
+            count = counts.get(kind, 0)
+            if count:
+                detail_parts.append("%d %s" % (
+                    count, KIND_NAMES[kind][0 if count == 1 else 1]))
+        rows = [
+            ("Source", self._folder),
+            ("Sortie", output),
+            ("Fichiers", "%d (%s)" % (len(entries),
+                                      " · ".join(detail_parts))),
+        ]
+        for kind in KIND_ORDER:
+            count = counts.get(kind, 0)
+            if not count:
+                continue
+            template = self._templates.get(kind)
+            format_label = self._cards[kind]["combo"].currentText()
+            value = "%d × %s" % (count, format_label)
+            if template is not None:
+                value += " — " + template.summary
+            rows.append((batch.KIND_LABELS[kind], value))
+        note = None
+        if choice == "replace" and already:
+            note = ("%d fichier%s existant%s sera%s remplacé%s dans le dossier "
+                    "de sortie." % (
+                        already, "s" if already > 1 else "",
+                        "s" if already > 1 else "",
+                        "ont" if already > 1 else "a",
+                        "s" if already > 1 else ""))
+        elif choice == "skip":
+            skipped = len(all_entries) - len(entries)
+            if skipped > 0:
+                note = ("%d fichier%s déjà converti%s sera%s ignoré%s." % (
+                    skipped, "s" if skipped > 1 else "",
+                    "s" if skipped > 1 else "",
+                    "ont" if skipped > 1 else "a",
+                    "s" if skipped > 1 else ""))
+        if not ConfirmDialog("Traitement par lot", rows, note, self).exec():
             return
         cleanup_temporary(output)
         settings = {kind: self._templates[kind].settings for kind in selected}

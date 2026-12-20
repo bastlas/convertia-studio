@@ -6,5 +6,5 @@ Exec=convertia-studio %F
 Icon=convertia-studio
 Terminal=false
 Categories=AudioVideo;Utility;
-MimeType=video/mp4;video/x-matroska;video/webm;audio/mpeg;audio/flac;image/jpeg;image/png;image/webp;
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/ogg;audio/opus;audio/aac;audio/mp4;audio/x-m4a;audio/aiff;audio/x-aiff;audio/x-ms-wma;image/jpeg;image/png;image/webp;image/heic;image/heif;image/avif;image/tiff;image/bmp;image/gif;image/x-icon;image/x-portable-pixmap;video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/x-ms-wmv;video/x-flv;video/mpeg;video/mp2t;video/3gpp;video/ogg;application/x-audacity-project;
 StartupWMClass=ConvertiaStudio

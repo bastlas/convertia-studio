@@ -16,7 +16,7 @@ cd "${ROOT}"
 
 REPO_NAME="${REPO_NAME:-convertia-studio}"
 VISIBILITY="${VISIBILITY:-public}"
-DESCRIPTION="Convertia Studio — conversion audio : projets Audacity et fichiers audio vers 9 formats (MP4, MP3, FLAC, WAV…)"
+DESCRIPTION="Convertia Studio — convertisseur audio, images et vidéos : projets Audacity, formats courants, traitement par lot"
 
 if [ ! -d .git ]; then
     echo "Dépôt git local absent : initialisation…"

@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from ..video import formats
+from ..video import engine, formats
 from . import widgets
 
 
@@ -44,8 +44,8 @@ class TrackDialog(QDialog):
 
         body.addWidget(widgets.SectionLabel("Audio"))
         if info.audio_tracks:
-            selected = ((0,) if audio_tracks is None
-                        else tuple(audio_tracks))
+            selected = tuple(track.index for track in engine.selected_audio_tracks(
+                info, engine.VideoSettings(audio_tracks=audio_tracks)))
             for track in info.audio_tracks:
                 check = QCheckBox("Piste %d · %s"
                                   % (track.index + 1, track.label))

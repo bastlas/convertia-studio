@@ -299,6 +299,22 @@ class NeonButton(QPushButton):
             self._glow.setEnabled(self.isEnabled())
         super().changeEvent(event)
 
+    def _preferred_width(self):
+        self.ensurePolished()
+        width = self.fontMetrics().horizontalAdvance(self.text()) + 40
+        if self._icon_kind:
+            width += 18 + 10
+        return max(80, width)
+
+    def sizeHint(self):
+        preferred = self._preferred_width()
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), preferred),
+                     max(hint.height(), self.height()))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

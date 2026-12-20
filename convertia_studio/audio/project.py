@@ -1010,8 +1010,14 @@ def _resample(samples, wanted):
 
 
 def format_duration(seconds):
+    if seconds is None:
+        return "inconnue"
     seconds = max(0.0, float(seconds))
-    hours, rest = divmod(int(round(seconds)), 3600)
+    rounded = round(seconds, 1)
+    if rounded < 10.0:
+        return ("%.1f s" % rounded).replace(".", ",")
+    total = int(round(seconds))
+    hours, rest = divmod(total, 3600)
     minutes, secs = divmod(rest, 60)
     if hours:
         return "%d h %02d min %02d s" % (hours, minutes, secs)

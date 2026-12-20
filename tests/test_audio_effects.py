@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from convertia_studio import batch, cli, ffmpeg_tools, jobs  # noqa: E402
 from convertia_studio.audio import effects, formats  # noqa: E402
+from convertia_studio.audio import project as audio_project  # noqa: E402
+from convertia_studio.video import engine as video_engine  # noqa: E402
 from tests.make_project import write_project  # noqa: E402
 
 RATE = 44100
@@ -203,6 +205,18 @@ class TestEffectsOptions(unittest.TestCase):
         self.assertEqual(effects.format_db(3), "+3 dB")
         self.assertEqual(effects.format_db(-2.5), "−2,5 dB")
         self.assertEqual(effects.format_db(0), "0 dB")
+
+    def test_durees_courtes_avec_decimale(self):
+        for formatter in (audio_project.format_duration,
+                          video_engine.format_duration):
+            with self.subTest(formatter=formatter.__module__):
+                self.assertEqual(formatter(1.5), "1,5 s")
+                self.assertEqual(formatter(5.0), "5,0 s")
+                self.assertEqual(formatter(9.96), "10 s")
+                self.assertEqual(formatter(45.0), "45 s")
+                self.assertEqual(formatter(83.0), "1 min 23 s")
+        self.assertEqual(video_engine.format_duration(None), "durée inconnue")
+        self.assertEqual(audio_project.format_duration(None), "inconnue")
 
 
 class TestEffectsConversion(unittest.TestCase):

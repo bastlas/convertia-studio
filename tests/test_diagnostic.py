@@ -16,6 +16,10 @@ class TestDiagnostic(unittest.TestCase):
         self.assertIn(__version__, text)
         self.assertIn("Système", text)
         self.assertIn("ffmpeg", text)
+        for label in ("Qt :", "Pillow :", "numpy :", "pillow-heif :",
+                      "rawpy :", "Modules optionnels", "Locale :",
+                      "Écran :", "Filtres ffmpeg :"):
+            self.assertIn(label, text)
 
     def test_crash(self):
         with tempfile.TemporaryDirectory() as directory:

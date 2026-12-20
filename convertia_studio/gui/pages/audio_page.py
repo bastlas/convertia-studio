@@ -534,7 +534,7 @@ class AudioPage(QWidget):
         else:  # flac, alac
             estimate = seconds * (info.sample_rate or 44100) * 3 * (
                 1 if self.mono_check.isChecked() else 2) * 0.6
-        self.size_hint.setText("≈ %.1f Mio" % (estimate / (1024 * 1024)))
+        self.size_hint.setText("≈ %s" % widgets.human_size(estimate))
 
     def set_format(self, key):
         if key == self._format_key:

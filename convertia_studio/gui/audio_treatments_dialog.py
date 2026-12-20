@@ -115,7 +115,6 @@ class AudioTreatmentsDialog(QDialog):
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
         self.apply_button = widgets.NeonButton("Appliquer", icon_kind="spark")
-        self.apply_button.setMinimumWidth(136)
         self.apply_button.clicked.connect(self._accept)
         buttons.addWidget(self.apply_button)
         layout.addLayout(buttons)

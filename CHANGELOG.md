@@ -1,5 +1,34 @@
 # Journal des versions
 
+## 2.17.0 — 20 décembre 2026
+
+Correctifs et finitions (lot 13) :
+
+- la **pochette intégrée** est de nouveau conservée lors d'une conversion
+  audio vers **MP4 · AAC** (l'option `-vn` la supprimait) ;
+- le **benchmark vidéo** ne remet plus à zéro les pistes sélectionnées ni le
+  profil actif ;
+- le **profil vidéo** est de nouveau réappliqué lorsqu'on charge une nouvelle
+  source, comme sur les pages Audio et Image ;
+- les boutons principaux (`NeonButton`) calculent leur largeur en fonction du
+  texte et de l'icône : plus de libellé tronqué dans les dialogues, dont
+  « Pistes audio et sous-titres » ;
+- la comparaison source / sortie (`same_path`) résout les **liens symboliques
+  et physiques** pour ne jamais écraser le fichier réel derrière un lien ;
+- le **traitement par lot** affiche un **récapitulatif de confirmation**
+  (familles, formats, réglages, nombre de fichiers, sortie, remplacements)
+  avant de démarrer ;
+- la **piste audio marquée « défaut »** de la vidéo source est présélectionnée
+  et ses drapeaux `default` / `forced` sont conservés dans la sortie ;
+- durées courtes affichées avec une décimale (`1,5 s`), estimation audio en
+  Ko/Mio lisible au lieu de `0.0 Mio`, diagnostic enrichi (Qt, numpy, Pillow,
+  pillow-heif, rawpy, modules optionnels, locale, écran/DPI, filtres ffmpeg) ;
+- textes et intégrations mis à jour : description du dépôt, `MimeType` Linux
+  complet, captures Image et Audio rafraîchies, backlog d'améliorations ajouté
+  dans `docs/ameliorations.md` ;
+- 10 nouveaux tests (dont 6 tests GUI hors écran) ;
+- version 2.17.0.
+
 ## 2.16.0 — 20 décembre 2026
 
 Audio avancé (lot 12) :

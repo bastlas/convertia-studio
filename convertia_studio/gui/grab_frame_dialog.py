@@ -55,7 +55,6 @@ class GrabFrameDialog(QDialog):
         cancel = widgets.GhostButton("Annuler")
         cancel.clicked.connect(self.reject)
         extract = widgets.NeonButton("Extraire", icon_kind="spark")
-        extract.setMinimumWidth(132)
         extract.clicked.connect(self._accept)
         buttons.addWidget(cancel, 0, 0)
         buttons.addWidget(extract, 0, 1)
