@@ -12,9 +12,10 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
 
 from ... import batch, jobs
 from ...paths import same_path
-from ...audio import formats
+from ...audio import effects, formats
 from ...profiles import ProfileStore
 from .. import theme, widgets
+from ..audio_treatments_dialog import AudioTreatmentsDialog
 from ..confirm_dialog import ConfirmDialog
 from ..profile_bar import ProfileBar
 from ..worker import ConvertWorker, DescribeWorker
@@ -123,10 +124,12 @@ class AudioPage(QWidget):
         self._last_auto_output = ""
         self._shutting_down = False
         self._active_profile = None
+        self._treatment_state = self._default_treatment_state()
         self._qsettings = QSettings()
 
         self.setAcceptDrops(True)
         self._build()
+        self._update_treatment_summary()
         self.console.info("Prêt. Déposez un projet Audacity (.aup3/.aup4) ou un "
                           "fichier audio pour commencer.")
         self._refresh_controls()
@@ -142,7 +145,7 @@ class AudioPage(QWidget):
         body = QHBoxLayout()
         body.setSpacing(18)
         body.addLayout(self._build_left(), 5)
-        body.addLayout(self._build_right(), 4)
+        body.addWidget(self._build_right(), 4)
         root.addLayout(body, 1)
 
         self.console = widgets.Console()
@@ -212,10 +215,12 @@ class AudioPage(QWidget):
         return column
 
     def _build_right(self):
-        column = QVBoxLayout()
-        column.setSpacing(14)
+        content = QWidget()
+        column = QVBoxLayout(content)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(12)
 
-        settings = widgets.Card()
+        settings = widgets.Card(padding=12, spacing=8)
         settings.body().addWidget(widgets.SectionLabel("Réglages"))
         row = QGridLayout()
         row.setHorizontalSpacing(12)
@@ -258,9 +263,20 @@ class AudioPage(QWidget):
         self.profile_bar = ProfileBar(
             "audio", ProfileStore(), self.export_profile, self.apply_profile)
         settings.add(self.profile_bar)
+        self.treatments_button = widgets.small_ghost(
+            "Traitements audio…", "spark")
+        self.treatments_button.setToolTip(
+            "Extrait, fondus, normalisation EBU R128, vitesse sans changement "
+            "de hauteur et égaliseur.")
+        self.treatments_button.clicked.connect(self._edit_treatments)
+        settings.add(self.treatments_button)
+        self.treatment_summary = QLabel("")
+        self.treatment_summary.setObjectName("Faint")
+        self.treatment_summary.setWordWrap(True)
+        settings.add(self.treatment_summary)
         column.addWidget(settings)
 
-        output = widgets.Card()
+        output = widgets.Card(padding=12, spacing=8)
         output.body().addWidget(widgets.SectionLabel("Fichier de sortie"))
         self.output_edit = QLineEdit()
         self.output_edit.setPlaceholderText("chemin du fichier à créer")
@@ -280,7 +296,7 @@ class AudioPage(QWidget):
         output.add_layout(browse_row)
         column.addWidget(output)
 
-        action = widgets.Card()
+        action = widgets.Card(padding=12, spacing=8)
         self.convert_button = widgets.NeonButton("Convertir", icon_kind="spark")
         self.convert_button.clicked.connect(self.start_conversion)
         action.add(self.convert_button)
@@ -297,7 +313,52 @@ class AudioPage(QWidget):
         column.addWidget(action)
 
         column.addStretch(1)
-        return column
+        return content
+
+    @staticmethod
+    def _default_treatment_state():
+        return {"start": 0.0, "end": None, "fade_in": 0.0, "fade_out": 0.0,
+                "normalize": None, "tempo": 1.0, "bass_db": 0.0,
+                "treble_db": 0.0}
+
+    @staticmethod
+    def _normalize_label(value):
+        for label, choice in effects.NORMALIZE_CHOICES:
+            if choice is not None and abs(float(choice) - value) < 1e-9:
+                return label
+        return ("Loudness %s LUFS" % ("%g" % value).replace(".", ",")
+                .replace("-", "−"))
+
+    @staticmethod
+    def _tempo_label(value):
+        for label, choice in effects.TEMPO_CHOICES:
+            if abs(choice - value) < 1e-9:
+                return label
+        return "%s×" % ("%g" % value).replace(".", ",")
+
+    def _edit_treatments(self):
+        if self._busy:
+            return
+        duration = self._source.duration if self._source else None
+        dialog = AudioTreatmentsDialog(self._treatment_state, duration, self)
+        if dialog.exec():
+            self._treatment_state.update(dialog.treatment())
+            self._update_treatment_summary()
+            self._options_changed()
+            self._refresh_controls()
+
+    def _update_treatment_summary(self):
+        try:
+            treatment = effects.from_options(self._treatment_state)
+        except effects.TreatmentError:
+            self.treatment_summary.setText("Traitements audio : à corriger")
+            return
+        if treatment.active:
+            self.treatment_summary.setText(
+                "Traitements : " + treatment.describe())
+        else:
+            self.treatment_summary.setText(
+                "Aucun traitement — son d'origine.")
 
     # -- état -----------------------------------------------------------
     def export_profile(self):
@@ -308,6 +369,12 @@ class AudioPage(QWidget):
             "sample_rate": self.rate_combo.currentData(),
             "mono": self.mono_check.isChecked(),
             "metadata": self.metadata_check.isChecked(),
+            "fade_in": float(self._treatment_state.get("fade_in") or 0.0),
+            "fade_out": float(self._treatment_state.get("fade_out") or 0.0),
+            "normalize": self._treatment_state.get("normalize"),
+            "tempo": float(self._treatment_state.get("tempo") or 1.0),
+            "bass_db": float(self._treatment_state.get("bass_db") or 0.0),
+            "treble_db": float(self._treatment_state.get("treble_db") or 0.0),
         }
 
     def apply_profile(self, profile):
@@ -320,9 +387,10 @@ class AudioPage(QWidget):
         key = profile.get("format")
         if key in formats.FORMAT_KEYS:
             self.set_format(key)
-        for combo in (self.bitrate_combo, self.depth_combo, self.rate_combo,
-                      self.mono_check, self.metadata_check):
-            combo.blockSignals(True)
+        controls = (self.bitrate_combo, self.depth_combo, self.rate_combo,
+                    self.mono_check, self.metadata_check)
+        for control in controls:
+            control.blockSignals(True)
         if profile.get("bitrate") in [
                 self.bitrate_combo.itemText(index)
                 for index in range(self.bitrate_combo.count())]:
@@ -335,25 +403,71 @@ class AudioPage(QWidget):
             self.rate_combo.setCurrentIndex(rate)
         self.mono_check.setChecked(bool(profile.get("mono", False)))
         self.metadata_check.setChecked(bool(profile.get("metadata", True)))
-        for combo in (self.bitrate_combo, self.depth_combo, self.rate_combo,
-                      self.mono_check, self.metadata_check):
-            combo.blockSignals(False)
+        for control in controls:
+            control.blockSignals(False)
+        state = self._treatment_state
+        fade_in = profile.get("fade_in")
+        fade_out = profile.get("fade_out")
+        state["fade_in"] = (max(0.0, float(fade_in))
+                            if isinstance(fade_in, (int, float)) else 0.0)
+        state["fade_out"] = (max(0.0, float(fade_out))
+                             if isinstance(fade_out, (int, float)) else 0.0)
+        normalize = profile.get("normalize")
+        if normalize in (None, ""):
+            state["normalize"] = None
+        else:
+            try:
+                target = float(normalize)
+            except (TypeError, ValueError):
+                target = None
+            if target is None or not (effects.LUFS_MIN <= target
+                                      <= effects.LUFS_MAX):
+                state["normalize"] = None
+            else:
+                state["normalize"] = str(normalize)
+        tempo = profile.get("tempo")
+        if isinstance(tempo, (int, float)) and (
+                effects.TEMPO_MIN <= float(tempo) <= effects.TEMPO_MAX):
+            state["tempo"] = float(tempo)
+        else:
+            state["tempo"] = 1.0
+        bass = profile.get("bass_db")
+        treble = profile.get("treble_db")
+        state["bass_db"] = (max(-effects.MAX_GAIN_DB, min(
+            effects.MAX_GAIN_DB, float(bass)))
+            if isinstance(bass, (int, float)) else 0.0)
+        state["treble_db"] = (max(-effects.MAX_GAIN_DB, min(
+            effects.MAX_GAIN_DB, float(treble)))
+            if isinstance(treble, (int, float)) else 0.0)
+        self._update_treatment_summary()
         self._options_changed()
         self._refresh_controls()
 
     def _current_options(self):
+        state = self._treatment_state
         return {
             "bitrate": self.bitrate_combo.currentText(),
             "depth": self.depth_combo.currentData(),
             "sample_rate": self.rate_combo.currentData(),
             "mono": self.mono_check.isChecked(),
             "metadata": self.metadata_check.isChecked(),
+            "start": float(state.get("start") or 0.0),
+            "end": state.get("end"),
+            "fade_in": float(state.get("fade_in") or 0.0),
+            "fade_out": float(state.get("fade_out") or 0.0),
+            "normalize": state.get("normalize"),
+            "tempo": float(state.get("tempo") or 1.0),
+            "bass_db": float(state.get("bass_db") or 0.0),
+            "treble_db": float(state.get("treble_db") or 0.0),
         }
 
     def batch_template(self):
         """Réglages actuels, réutilisables pour un dossier entier."""
         audio_format = formats.get_format(self._format_key)
         options = self._current_options()
+        # L'extrait est propre à chaque fichier : il ne part pas en lot.
+        options.pop("start", None)
+        options.pop("end", None)
         bits = []
         if audio_format.supports_bitrate:
             bits.append(options["bitrate"])
@@ -363,6 +477,17 @@ class AudioPage(QWidget):
             bits.append("%s Hz" % int(options["sample_rate"]))
         if options["mono"]:
             bits.append("mono")
+        if options.get("fade_in") or options.get("fade_out"):
+            bits.append("fondus")
+        if abs(float(options.get("tempo") or 1.0) - 1.0) > 1e-9:
+            bits.append("tempo %s×" % ("%g" % options["tempo"]).replace(
+                ".", ","))
+        if options.get("normalize") not in (None, ""):
+            bits.append("normalisation %s LUFS"
+                        % str(options["normalize"]).replace(".", ",")
+                        .replace("-", "−"))
+        if options.get("bass_db") or options.get("treble_db"):
+            bits.append("égaliseur")
         if not options["metadata"]:
             bits.append("sans tags")
         summary = "Page Audio · " + " · ".join(bits) if bits else "Page Audio"
@@ -373,6 +498,7 @@ class AudioPage(QWidget):
         self.bitrate_combo.setEnabled(audio_format.supports_bitrate)
         self.depth_combo.setEnabled(audio_format.supports_depth)
         self.metadata_check.setEnabled(not self._busy)
+        self.treatments_button.setEnabled(not self._busy)
         self.browse_output.setEnabled(not self._busy)
         self.convert_button.setEnabled(
             not self._busy and self._source is not None
@@ -388,7 +514,16 @@ class AudioPage(QWidget):
             self.size_hint.setText("")
             return
         audio_format = formats.get_format(self._format_key)
-        seconds = info.duration
+        try:
+            treatment = effects.from_options(self._current_options())
+            effects.validate(treatment, info.duration)
+            seconds = effects.effective_duration(info.duration, treatment)
+        except effects.TreatmentError:
+            self.size_hint.setText("Extrait invalide")
+            return
+        if not seconds or seconds <= 0:
+            self.size_hint.setText("")
+            return
         if audio_format.supports_bitrate:
             bitrate = self.bitrate_combo.currentText().rstrip("k")
             estimate = float(bitrate or 192) * 1000 / 8 * seconds
@@ -468,6 +603,9 @@ class AudioPage(QWidget):
         self.progress.set_indeterminate(False)
         self.progress.set_value(0)
         self._source = info
+        self._treatment_state["start"] = 0.0
+        self._treatment_state["end"] = None
+        self._update_treatment_summary()
         self.source_card.set_source(info)
         self.source_stack.setCurrentWidget(self.source_card)
         self.console.accent("%s · %s · %s" % (info.kind_label, info.title,
@@ -487,6 +625,9 @@ class AudioPage(QWidget):
     def _source_failed(self, message):
         self.progress.set_indeterminate(False)
         self._source = None
+        self._treatment_state["start"] = 0.0
+        self._treatment_state["end"] = None
+        self._update_treatment_summary()
         self.source_stack.setCurrentWidget(self.drop_zone)
         self.status.setText("Impossible de lire ce fichier")
         self.console.error(message)
@@ -539,6 +680,15 @@ class AudioPage(QWidget):
                               % os.path.basename(destination))
 
         options = self._current_options()
+        try:
+            treatment = effects.from_options(options)
+            effects.validate(treatment, self._source.duration)
+        except effects.TreatmentError as error:
+            self.console.error(str(error))
+            self.status.setText("Réglages à corriger")
+            return
+        output_duration = effects.effective_duration(self._source.duration,
+                                                     treatment)
         audio_format = formats.get_format(self._format_key)
         depth_labels = {"16": "16 bits", "24": "24 bits",
                         "32f": "32 bits flottant"}
@@ -558,6 +708,40 @@ class AudioPage(QWidget):
         rows.append(("Canaux", "mono" if options["mono"] else "stéréo/source"))
         rows.append(("Métadonnées",
                      "conservées" if options["metadata"] else "supprimées"))
+        if treatment.trimmed:
+            start_text = effects.format_seconds(treatment.start)
+            if self._source.duration:
+                end_value = min(treatment.end or self._source.duration,
+                                self._source.duration)
+                end_text = effects.format_seconds(end_value)
+            elif treatment.end is not None:
+                end_text = effects.format_seconds(treatment.end)
+            else:
+                end_text = "fin"
+            rows.append(("Extrait", "%s → %s" % (start_text, end_text)))
+        if treatment.fade_in > 0.0 or treatment.fade_out > 0.0:
+            parts = []
+            if treatment.fade_in > 0.0:
+                parts.append("entrée %s" % effects.format_seconds(
+                    treatment.fade_in))
+            if treatment.fade_out > 0.0:
+                parts.append("sortie %s" % effects.format_seconds(
+                    treatment.fade_out))
+            rows.append(("Fondu", " · ".join(parts)))
+        if treatment.normalize is not None:
+            rows.append(("Normalisation",
+                         self._normalize_label(treatment.normalize)))
+        if abs(treatment.tempo - 1.0) > 1e-9:
+            rows.append(("Vitesse", "%s (hauteur conservée)"
+                         % self._tempo_label(treatment.tempo)))
+        if (abs(treatment.bass_db) > 1e-9
+                or abs(treatment.treble_db) > 1e-9):
+            rows.append(("Égaliseur", "graves %s · aigus %s"
+                         % (effects.format_db(treatment.bass_db),
+                            effects.format_db(treatment.treble_db))))
+        if treatment.active and output_duration is not None:
+            rows.append(("Durée de sortie",
+                         effects.format_seconds(output_duration)))
         note = ("%s existe déjà et sera remplacé."
                 % os.path.basename(destination)
                 if os.path.exists(destination) else None)
@@ -569,11 +753,14 @@ class AudioPage(QWidget):
         self._refresh_controls()
         self.status.setText("Conversion en cours…")
         self.console.divider()
+        detail = (options["bitrate"]
+                  if formats.get_format(self._format_key).supports_bitrate
+                  else options["depth"])
+        if treatment.active:
+            detail += " · " + treatment.describe()
         self.console.accent("Conversion → %s (%s)"
                             % (formats.get_format(self._format_key).label,
-                               options["bitrate"] if
-                               formats.get_format(self._format_key).supports_bitrate
-                               else options["depth"]))
+                               detail))
 
         self._convert_worker = ConvertWorker(
             self._source.path, destination, self._format_key, options, self)

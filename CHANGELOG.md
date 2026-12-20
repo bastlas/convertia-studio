@@ -1,5 +1,31 @@
 # Journal des versions
 
+## 2.16.0 — 20 décembre 2026
+
+Audio avancé (lot 12) :
+
+- nouvelle fenêtre **« Traitements audio… »** sur la page Audio, avec un
+  résumé des traitements actifs sous le bouton ;
+- **extrait** début / fin (secondes ou `mm:ss`) sur les fichiers audio comme
+  sur les projets Audacity, avec durée de sortie et poids estimé mis à jour ;
+- **fondus** d'entrée et de sortie réglables (en secondes) ;
+- **normalisation du volume EBU R128** (`loudnorm`, vrai pic limité à
+  −1,5 dBTP) aux cibles −14, −16 ou −23 LUFS, avec retour à la fréquence
+  d'échantillonnage d'origine ;
+- **vitesse (tempo)** de 0,5× à 2× sans changement de hauteur (`atempo`,
+  jusqu'à 0,25×–4× en ligne de commande) ;
+- **égaliseur** graves / aigus de −12 à +12 dB ;
+- validation des réglages avant conversion (extrait vide, fondus trop longs,
+  valeurs hors bornes) avec message explicite ;
+- les traitements durables sont enregistrés dans les **profils** et repris
+  par le **traitement par lot** ; l'extrait, propre à chaque source, en est
+  exclu ;
+- ligne de commande : `--start`, `--end`, `--fade-in`, `--fade-out`,
+  `--normalize [LUFS]`, `--speed` (tempo audio), `--bass`, `--treble` ;
+- repli sans ffmpeg pour l'extrait et les fondus sur les projets Audacity ;
+- 17 nouveaux tests sur les réglages, les filtres et les conversions ;
+- version 2.16.0.
+
 ## 2.15.0 — 12 décembre 2026
 
 Finitions de l'interface vidéo et des sorties :

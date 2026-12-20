@@ -19,6 +19,7 @@ import numpy as np
 
 from .. import ffmpeg_tools
 from ..cancellation import Cancelled, is_cancelled
+from . import effects
 
 #: Débits proposés dans l'interface pour les formats avec perte
 BITRATE_CHOICES = ("96k", "128k", "160k", "192k", "256k", "320k")
@@ -170,10 +171,20 @@ def encode_samples(dest, samples, rate, format_key, options=None,
     samples = np.ascontiguousarray(samples, dtype=np.float32)
     if samples.ndim != 2 or samples.shape[0] == 0:
         raise FormatError("aucun échantillon à écrire")
+    try:
+        treatment = effects.from_options(options)
+        effects.validate(treatment, len(samples) / float(rate))
+    except effects.TreatmentError as error:
+        raise FormatError(str(error)) from error
 
     if fmt.family == "pcm" and options.get("sample_rate") is None \
             and ffmpeg_tools.ffmpeg() is None:
         # Repli sans ffmpeg : WAV/AIFF écrit directement (aucun rééchantillonnage)
+        if treatment.active:
+            try:
+                samples = effects.apply_to_samples(samples, rate, treatment)
+            except effects.TreatmentError as error:
+                raise FormatError(str(error)) from error
         write_pcm_file(dest, samples, rate, fmt.key,
                        options.get("depth") or "24")
         if on_progress:
@@ -189,6 +200,12 @@ def encode_samples(dest, samples, rate, format_key, options=None,
             command += ["-metadata", "%s=%s" % (name, value)]
     else:
         command += ["-map_metadata", "-1"]
+    chain = effects.filter_chain(
+        treatment, source_duration=len(samples) / float(rate),
+        source_rate=rate,
+        target_rate=options.get("sample_rate") or rate)
+    if chain:
+        command += ["-af", chain]
     command += codec_args(fmt, options) + _rate_args(options) + _channel_args(options)
     command += _muxer_args(fmt)
     command.append(dest)
@@ -203,6 +220,18 @@ def encode_file(dest, source, format_key, options=None, on_progress=None,
         raise Cancelled()
     fmt = get_format(format_key)
     options = options or {}
+    try:
+        treatment = effects.from_options(options)
+        source_duration = options.get("source_duration",
+                                      options.get("duration"))
+        effects.validate(treatment, source_duration)
+        chain = effects.filter_chain(
+            treatment, source_duration=source_duration,
+            source_rate=options.get("source_rate"),
+            target_rate=(options.get("sample_rate")
+                         or options.get("source_rate")))
+    except effects.TreatmentError as error:
+        raise FormatError(str(error)) from error
     binary = ffmpeg_tools.require_ffmpeg()
     command = [binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                "-i", source, "-map", "0:a:0"]
@@ -217,6 +246,8 @@ def encode_file(dest, source, format_key, options=None, on_progress=None,
     else:
         command += ["-map_metadata", "-1"]
     command += ["-nostats", "-progress", "pipe:1"]
+    if chain:
+        command += ["-af", chain]
     command += codec_args(fmt, options) + _rate_args(options) + _channel_args(options)
     command += _muxer_args(fmt)
     command.append(dest)

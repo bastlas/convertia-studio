@@ -55,6 +55,8 @@ hiddenimports = [
     "convertia_studio.gui.profile_bar",
     "convertia_studio.gui.confirm_dialog",
     "convertia_studio.gui.grab_frame_dialog",
+    "convertia_studio.gui.audio_treatments_dialog",
+    "convertia_studio.audio.effects",
     "convertia_studio.profiles",
     "convertia_studio.space",
     "convertia_studio.diagnostic",

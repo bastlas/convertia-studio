@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import SUPPORTED_PROJECT_SUFFIXES, ffmpeg_tools
-from .audio import formats
+from .audio import effects, formats
 from .cancellation import Cancelled, is_cancelled
 from .audio.project import Aup4Error, Project, format_duration
 from .paths import same_path
@@ -165,7 +165,12 @@ def _describe_audio(path):
 
 def _estimated_audio_size(info, fmt, options):
     """Estimation minimale du fichier audio produit (octets)."""
-    duration = info.duration or 0.0
+    try:
+        treatment = effects.from_options(options)
+        effective = effects.effective_duration(info.duration, treatment)
+    except effects.TreatmentError:
+        effective = None
+    duration = (info.duration if effective is None else effective) or 0.0
     if duration <= 0:
         return 0
     channels = 1 if options.get("mono") else (info.channels or 2)
@@ -220,6 +225,12 @@ def convert(source, dest, format_key, options=None, progress=None, cancel=None):
     info = describe(source)
     if is_cancelled(cancel):
         raise Cancelled()
+    try:
+        treatment = effects.from_options(options)
+        effects.validate(treatment, info.duration)
+        output_duration = effects.effective_duration(info.duration, treatment)
+    except effects.TreatmentError as error:
+        raise ConvertError(str(error)) from error
     if progress:
         progress(0.0, "préparation…")
     try:
@@ -228,6 +239,14 @@ def convert(source, dest, format_key, options=None, progress=None, cancel=None):
     except SpaceError as error:
         raise ConvertError(str(error)) from error
     cleanup_temporary(directory or ".")
+
+    options["source_duration"] = info.duration
+    if info.sample_rate:
+        options["source_rate"] = info.sample_rate
+    if output_duration is not None:
+        options["duration"] = output_duration
+    elif info.duration is not None:
+        options.setdefault("duration", info.duration)
 
     handle, temporary = tempfile.mkstemp(
         dir=directory or ".", prefix=".convertia-", suffix=fmt.extension)
@@ -238,7 +257,6 @@ def convert(source, dest, format_key, options=None, progress=None, cancel=None):
             project_warnings = _convert_project(
                 source, temporary, fmt, options, progress, cancel=cancel)
         else:
-            options.setdefault("duration", info.duration)
             _report(progress, 0.05, "conversion %s → %s"
                     % (info.kind_label, fmt.label))
             try:
@@ -268,7 +286,10 @@ def convert(source, dest, format_key, options=None, progress=None, cancel=None):
         "path": dest,
         "format": fmt,
         "size": size,
-        "duration": info.duration,
+        "duration": (info.duration if output_duration is None
+                     else output_duration),
+        "source_duration": info.duration,
+        "treatment": treatment.describe(),
         "elapsed": time.time() - started,
         "warnings": list(info.warnings) + list(project_warnings),
     }

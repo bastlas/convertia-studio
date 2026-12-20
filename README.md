@@ -107,6 +107,22 @@ la pochette ; OGG, Opus, WAV et AIFF conservent au moins les tags. Les
 métadonnées d'un projet Audacity (titre, artiste…) sont reprises quand elles
 existent.
 
+Le bouton **« Traitements audio… »** ouvre une fenêtre dédiée aux réglages
+avancés :
+
+- **extrait** début / fin (réglable en secondes, la durée de sortie et le
+  poids estimé suivent) ;
+- **fondus** d'entrée et de sortie ;
+- **normalisation du volume** EBU R128 (Loudness −14, −16 ou −23 LUFS, vrai
+  pic limité à −1,5 dBTP) ;
+- **vitesse (tempo)** de 0,5× à 2× sans changer la hauteur ;
+- **égaliseur** graves / aigus de −12 à +12 dB.
+
+Le résumé des traitements actifs est affiché sous le bouton. Ces réglages
+sont enregistrés dans les profils et repris par le traitement par lot, sauf
+l'extrait qui reste propre à chaque fichier. Les valeurs impossibles (extrait
+vide, fondu plus long que la sortie…) sont signalées avant la conversion.
+
 ### Image
 
 **En entrée** : PNG, JPEG, WebP, HEIC/HEIF, AVIF, TIFF, BMP, GIF, ICO, ainsi
@@ -283,6 +299,14 @@ python3 -m convertia_studio projet.aup4 -f mp3 -b 320k -o podcast.mp3 --force
 # n'importe quel fichier audio → Opus mono 64 kb/s
 python3 -m convertia_studio interview.wav -f opus -b 64k --mono
 
+# extrait avec fondus et normalisation loudness (cible -16 LUFS)
+python3 -m convertia_studio episode.wav -f mp3 -b 192k \
+    --start 0:12 --end 0:48 --fade-in 1 --fade-out 2 --normalize -o extrait.mp3
+
+# tempo 1,25× (hauteur conservée), graves et aigus renforcés
+python3 -m convertia_studio musique.flac -f opus --speed 1.25 \
+    --bass 3 --treble 2 -o rapide.opus
+
 # image → WebP 70 %, recadrée, tournée et réduite
 python3 -m convertia_studio photo.png -f webp -Q 70 \
     --crop 100,50,1200,800 --rotate 90 --resize 800x600 -o photo.webp
@@ -318,7 +342,9 @@ python3 -m convertia_studio --list-image-formats
 python3 -m convertia_studio --list-video-formats
 ```
 
-Options audio : `-b/--bitrate`, `--depth`, `--sample-rate`, `--mono`.
+Options audio : `-b/--bitrate`, `--depth`, `--sample-rate`, `--mono`,
+`--start`, `--end`, `--fade-in`, `--fade-out`, `--normalize [LUFS]`,
+`--speed` (tempo sans changement de hauteur), `--bass`, `--treble`.
 Options image : `-Q/--quality`, `--resize`, `--crop`, `--rotate`, `--flip-h`,
 `--flip-v`.
 Options vidéo (avec `--video`) : `--crf`, `--video-speed`, `--start`, `--end`,
@@ -357,6 +383,24 @@ Pour un projet Audacity, l'outil reproduit ce que contient le fichier :
   s'affiche dans le journal ;
 - lecture du journal WAL quand le projet est (ou a été) ouvert dans Audacity :
   le projet est copié dans un dossier temporaire pour lire un état cohérent.
+
+## Traitement de l'audio
+
+- **extrait** précis début / fin (`atrim` + remise à zéro du temps), sur les
+  fichiers audio comme sur les projets Audacity ;
+- **fondus** d'entrée et de sortie (`afade`) ;
+- **normalisation EBU R128** en une passe (`loudnorm`, vrai pic −1,5 dBTP),
+  suivie d'un rééchantillonnage vers la fréquence demandée ou celle de la
+  source ;
+- **tempo** sans changement de hauteur (`atempo`, chaîné pour descendre
+  jusqu'à 0,25× ou monter jusqu'à 4×) ;
+- **égaliseur** à deux bandes (`bass` 100 Hz / `treble` 8 kHz), ±12 dB ;
+- ordre appliqué : extrait → tempo → égaliseur → fondus → normalisation ;
+- durée de sortie, progression et estimation du poids tiennent compte de
+  l'extrait et du tempo ;
+- les réglages sont validés avant de lancer ffmpeg ; sans ffmpeg, l'extrait et
+  les fondus des projets Audacity restent disponibles (repli numpy), les
+  autres traitements nécessitent ffmpeg.
 
 ## Traitement des images
 
@@ -430,6 +474,7 @@ image ne sont conservés qu'en MKV. La vitesse modifie le son avec `atempo`
 | --- | --- |
 | `convertia_studio/audio/project.py` | décodeur des projets Audacity + mixage |
 | `convertia_studio/audio/formats.py` | registre des formats, encodage, écriture WAV/AIFF |
+| `convertia_studio/audio/effects.py` | traitements audio avancés et filtres ffmpeg |
 | `convertia_studio/image/engine.py` | transformations et encodage des images (Pillow) |
 | `convertia_studio/image/formats.py` | registre des formats d'image |
 | `convertia_studio/video/engine.py` | analyse, vignettes et encodage vidéo (ffmpeg) |

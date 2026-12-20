@@ -15,7 +15,7 @@ import sys
 
 from . import APP_NAME, APP_TAGLINE, __version__, ffmpeg_tools
 from . import jobs
-from .audio import formats
+from .audio import effects, formats
 from .image import engine as image_engine
 from .image import formats as image_formats
 from .video import engine as video_engine
@@ -97,7 +97,20 @@ def build_parser():
     parser.add_argument("--fps", type=_fps_type, metavar="IMAGES/S",
                         help="fréquence d'images de sortie (1 à 240)")
     parser.add_argument("--speed", type=_positive_float, metavar="FACTEUR",
-                        help="vitesse de lecture positive (0.5, 1.5, 2…)")
+                        help="vitesse de lecture positive (0.5, 1.5, 2…) ; "
+                             "en audio, change le tempo sans la hauteur")
+    parser.add_argument("--fade-in", type=_positive_float, metavar="SECONDES",
+                        help="fondu d'entrée audio (secondes)")
+    parser.add_argument("--fade-out", type=_positive_float, metavar="SECONDES",
+                        help="fondu de sortie audio (secondes)")
+    parser.add_argument("--normalize", nargs="?", const="-16",
+                        metavar="LUFS",
+                        help="normalise la loudness audio (EBU R128) vers la "
+                             "cible en LUFS (défaut : -16)")
+    parser.add_argument("--bass", type=float, metavar="DB",
+                        help="gain des graves audio en dB (-12 à +12)")
+    parser.add_argument("--treble", type=float, metavar="DB",
+                        help="gain des aigus audio en dB (-12 à +12)")
     parser.add_argument("--fill", action="store_true",
                         help="remplir le cadre vidéo en rognant les bords")
     parser.add_argument("--no-audio", action="store_true",
@@ -231,12 +244,26 @@ def main(argv=None):
         format_key = formats.guess_format(args.output) if args.output else "mp4"
 
     fmt = formats.get_format(format_key)
+    try:
+        start = effects.parse_time(args.start, 0.0)
+        end = effects.parse_time(args.end, None)
+    except effects.TreatmentError as error:
+        print("erreur : %s" % error, file=sys.stderr)
+        return 2
     options = {
         "bitrate": args.bitrate or fmt.default_bitrate,
         "depth": args.depth or "24",
         "sample_rate": args.sample_rate,
         "mono": args.mono,
         "metadata": not args.strip_metadata,
+        "start": start,
+        "end": end,
+        "fade_in": args.fade_in or 0.0,
+        "fade_out": args.fade_out or 0.0,
+        "normalize": args.normalize,
+        "tempo": args.speed or 1.0,
+        "bass_db": args.bass or 0.0,
+        "treble_db": args.treble or 0.0,
     }
 
     try:
